@@ -39,12 +39,13 @@ server.on("connection", (socket) =>{
             const userExists = users.find(u => u.socket == socket)
             if(userExists){
                 users = users.filter(x => x.socket == socket);
-                users.forEach(({socket} => socket.send(JSON.stringify ({
+                users.forEach(({socket}) => socket.send(JSON.stringify ({
                     type: "leave",
                     userId: userExists.id   
-                })));
-                
+                })))
             }
         })
     })
 })
+
+console.log("ws server started on port 3002");
