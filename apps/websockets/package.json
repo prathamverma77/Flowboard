@@ -4,6 +4,7 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "dev": "bun --watch index.ts",
     "start": "bun --watch index.ts"
   },
   "devDependencies": {
