@@ -21,6 +21,9 @@
     "pg": "^8.23.0"
   },
   "scripts": {
+    "prisma": "prisma",
+    "migrate": "prisma migrate dev",
+    "generate": "prisma generate",
     "postinstall": "prisma skills sync || exit 0"
   }
 }
