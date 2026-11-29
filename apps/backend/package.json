@@ -4,14 +4,16 @@
   "type": "module",
   "private": true,
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "@types/jsonwebtoken": "^9.0.8"
   },
   "peerDependencies": {
     "typescript": "^7"
   },
   "dependencies": {
     "@types/express": "^5.0.6",
+    "db": "*",
     "express": "^5.2.1",
-    "db": "*"
+    "jsonwebtoken": "^9.0.2"
   }
 }
