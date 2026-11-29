@@ -8,7 +8,9 @@
     "@types/pg": "^8.23.1",
     "prisma": "^6.4.1"
   },
+  "main": "./index.ts",
   "exports": {
+    ".": "./index.ts",
     "./client": "./index.ts"
   },
   "peerDependencies": {
