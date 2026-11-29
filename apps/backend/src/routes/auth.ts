@@ -59,4 +59,50 @@ router.post("/signup", async (req, res) => {
     }
 });
 
+
+
+// SIGNIN ENDPOINT 
+router.post("/signin", async (req, res) => {
+    try {
+        const {email, password} = req.body;
+
+        if(!email || !password ) {
+            return res.status(400).json({
+                error: "Email and password are required"
+            });
+        }
+
+        //1 find user by email
+        const user = await prisma.user.findUnique({
+            where: {email}
+        });
+        if(!user){
+            return res.status(401).json({
+                error:"Invalid email or password"
+            });
+        }
+
+        //2 verify hashed password
+        const isPasswordValid = await bcrypt.compare(password, user.password);
+        if(!isPasswordValid){
+            return res.status(401).json({
+                error:"Invalid email or password"
+            });
+        }
+
+        //3 issue of jwt token
+        const token = jwt.sign({userId: user.id}, JWT_SECRET, {expiresIn: "7d"});
+
+        return res.status(200).json({
+            message: "Sign in successful",
+            token,
+            user:{id: user.id, email: user.email},
+        });
+    } catch (err) {
+        console.error("Signin error: ", err);
+        return res.status(500).json({error: "Internal server error"});
+    }
+});
+
+
 export default router;
