@@ -45,3 +45,33 @@ router.post("/organization", async (req: AuthRequest, res) => {
         });
     }
 });
+
+
+//GET ORGANIZATIONS ROUTE
+router.get("/organizations", async (req: AuthRequest, res)=> {
+    try{
+        const userId = req.userId;
+
+        const memberships = await prisma.membership.findMany({
+            where: {userId},
+            include: {
+                organization: {
+                    include: {
+                        _count: {select: {boards: true, memberships: true}},
+                    },
+                },
+            },
+        });
+
+        const orgs = memberships.map((m) => ({
+            ...m.organization,
+            role: m.role,
+        }));
+
+        return res.status(200).json({organizations: orgs});
+    } catch (err) {
+        res.status(500).json({
+            error: "Failed to fetch organizations"
+        });
+    }
+});
