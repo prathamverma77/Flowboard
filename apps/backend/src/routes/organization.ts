@@ -1,7 +1,47 @@
 import { Router } from "express";
 import { prisma } from "db";
-import { authMiddleware, AuthRequest } from "../middleware/auth";
+import { authMiddleware, type AuthRequest } from "../middleware/auth";
 
 const router = Router();
 
 router.use(authMiddleware); //all routes below require the valid jwt
+
+
+
+// POST ORGANIZATION ROUTE
+router.post("/organization", async (req: AuthRequest, res) => {
+    try {
+        const {name, description} = req.body;
+        const userId = req.userId;
+
+        if(!name) return res.status(400).json({
+            error: "Organization name is required"
+        });
+
+        // atomic transaction: Org + Owner Membership
+        const organization = await prisma.$transaction(async (tx) => {
+            const org = await tx.organization.create({
+                data: {name, description},
+            });
+
+            await tx.membership.create({
+                data: {
+                    userId,
+                    orgId: org.id,
+                    role: "OWNER",
+                },
+            });
+
+            return org;
+        });
+
+        return res.status(201).json({
+            message: "Organization created", organization
+        });
+
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to create the organization"
+        });
+    }
+});
