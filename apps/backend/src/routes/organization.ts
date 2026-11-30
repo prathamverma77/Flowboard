@@ -75,3 +75,30 @@ router.get("/organizations", async (req: AuthRequest, res)=> {
         });
     }
 });
+
+
+//DELETE ORGANIZATION ROUTE
+router.delete("/organization", async (req: AuthRequest, res) => {
+    try {
+        const {orgId} = req.body;
+        const userId = req.userId!;
+
+        //permission check: must be the Owner
+        const membership = await prisma.membership.findUnique({
+            where: {userId_orgId: {userId, orgId}},
+        });
+
+        if(!membership || membership.role !== "OWNER") {
+            return res.status(403).json({
+                error: "Only the OWNER can delete this organization"
+            });
+        }
+
+        await prisma.organization.delete({where: {id: orgId}});
+        return res.status(200).json({
+            message: "Organization deleted successfully"
+        });
+    } catch(err) {
+        return res.status(500).json({error: "Failed to delete organization"});
+    }
+});
