@@ -8,7 +8,7 @@ router.use(authMiddleware); //all routes below require the valid jwt
 
 
 
-// POST ORGANIZATION ROUTE
+// POST/ CREATE ORGANIZATION ROUTE
 router.post("/organization", async (req: AuthRequest, res) => {
     try {
         const {name, description} = req.body;
@@ -100,5 +100,55 @@ router.delete("/organization", async (req: AuthRequest, res) => {
         });
     } catch(err) {
         return res.status(500).json({error: "Failed to delete organization"});
+    }
+});
+
+//INVITE ORGANIZATION ROUTE
+router.post("/invite", async(req: AuthRequest, res) => {
+    try{
+        const {email, orgId} = req.body;
+        const userId = req.userId;
+
+        //verify inviter is OWNER or ADMIN
+        const inviter = await prisma.membership.findUnique({
+            where: {userId_orgId: {userId, orgId}},
+        });
+        if(!inviter || inviter.role === "MEMBER") {
+            return res.status(403).json({error: "Only Admins or Owners can invite members"});
+        }
+        
+        //check if target user exists in Flowboard
+        const targetUser = await prisma.user.findUnique({where: {email}});
+        if(!targetUser) {
+            return res.status(404).json({
+                error: "User with this email is not registered yet"
+            });
+        }
+
+        //check if already a member
+        const existing = await prisma.membership.findUnique({
+            where: {userId_orgId: {userId: targetUser.id, orgId}},
+        });
+        if(existing) {
+            return res.status(409).json({
+                error: "User is already a member of this organization"
+            });
+        }
+
+        //In a production setup the email is supposed to be send
+        //Directly creating member 
+        const membership = await prisma.membership.create({
+            data: {
+                userId: targetUser.id,
+                orgId,
+                role: "MEMBER",
+            },
+        });
+
+        return res.status(201).json({message: "User invited and added to the organization", membership});
+    } catch(err) {
+        return res.status(500).json({
+            error: "Failed to send the invite"
+        });
     }
 });
