@@ -152,3 +152,31 @@ router.post("/invite", async(req: AuthRequest, res) => {
         });
     }
 });
+
+
+// ACCEPT ROUTE
+router.post("/accept", async (req: AuthRequest, res) => {
+    try {
+        const {orgId} = req.body;
+        const userId = req.userId!;
+
+        //creates the membership if not already joined
+        const membership = await prisma.membership.upsert({
+            where: {userId_orgId: {userId, orgId}},
+            update: {},
+            create: {
+                userId,
+                orgId,
+                role: "MEMBER",
+            },
+        });
+
+        return res.status(200).json({
+            message: "Invite accepted", membership
+        });
+    } catch (err) {
+        return res.status(500).json({
+            error:"Failed to accept invite"
+        });
+    }
+});
