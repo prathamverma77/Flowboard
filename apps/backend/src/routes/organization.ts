@@ -180,3 +180,46 @@ router.post("/accept", async (req: AuthRequest, res) => {
         });
     }
 });
+
+
+// DELETE MEMBERSHIP ROUTE
+router.delete("/membership", async (req: AuthRequest, res) => {
+    try {
+        const {userId: targetUserId, orgId} = req.body;
+        const currentUserId = req.userId;
+
+        const currentUserMembership = await prisma.membership.findUnique({
+            where: {userId_orgId: {userId: currentUserId, orgId}},
+        });
+
+        if(!currentUserMembership){
+            return res.status(403).json({
+                error:"Access denied"
+            });
+        }
+
+        //users can remove themselves (leave), or owner/admin can remove other 
+        const isSelf = currentUserId === targetUserId;
+        const isPrivileged = currentUserMembership.role === "OWNER" || currentUserMembership.role === "ADMIN";
+
+        if(!isSelf && !isPrivileged) {
+            return res.status(403).json({
+                error:"Not authorized to remove members"
+            });
+        }
+
+        await prisma.membership.delete({
+            where: {userId_orgId: {userId: targetUserId, orgId}},
+        });
+
+        return res.status(200).json({
+            message: "Member removed successfully"
+        });
+    } catch (err) {
+        return res.status(500).json({
+            error: "Failed to remove membership"
+        });
+    }
+});
+
+export default router;
