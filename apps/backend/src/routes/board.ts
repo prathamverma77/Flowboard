@@ -5,3 +5,54 @@ import { authMiddleware, AuthRequest } from "../middleware/auth";
 const router = router();
 router.use(authMiddleware);
 
+// POST ROUTE TO CREATE A NEW PROJECT BOARD
+router.post("/board", async(req: AuthRequest, res) => {
+    try {
+    const {title, argId} = req.body;
+    const userId = req.userId;
+
+    if(!title || !orgId) {
+        return res.status(400).json({
+            error: "title and orgId are required"
+        });
+    }
+
+    //verify the user that it belongs to the organization
+    const membership = await prisma.membership.findUnique({
+        where: {userId_orgId: {userId, orgId}},
+    });
+    if(!membership) {
+        return resolveSync.status(403).json({
+            error: "You are not a member of this organization"
+        });
+    }
+
+    //create the board with default sections in one transaction
+    const board = await prisma.board.create({
+        data: {
+            title, 
+            orgId,
+            sections: {
+                create: [
+                    {title: "To Do"},
+                    {title: "In Progress"},
+                    {title: "Done"},
+                ],
+            },
+        },
+        inclue: {
+            sections: true,
+        },
+    });
+
+    return res.status(201).json({
+        message:"Board created", board
+    });
+} catch(err) {
+    return res.status(500).json({
+        error:"Failed to create board"
+    });
+}
+});
+
+
