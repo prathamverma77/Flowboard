@@ -56,3 +56,43 @@ router.post("/board", async(req: AuthRequest, res) => {
 });
 
 
+//GET BOARDS ROUTE
+router.get("/boards", async(req: AuthRequest, res) => {
+    try{
+        const {orgId} = req.body;
+        const userId = req.userId;
+
+        if(!orgId || typeof orgId !== "string"){
+            return res.status(400).json({
+                error: "orgId query parameter is required"
+            });
+        }
+
+        //check membership
+        const membership = await prisma.membership.findUnique({
+            where: {userId_orgId: {userId, orgId}},
+        });
+        if(!membership){
+            return res.status(403).json({
+                error: "Access denied"
+            });
+        }
+
+        const boards = await prisma.board.findMany({
+            where: {orgId},
+            include: {
+                sections: {
+                    include: {
+                        issues: true, //it'll return full nested kanban data for instant fronend rendering
+                    },
+                },
+            },
+            orderBy: { createdAt: "desc" },
+        });
+
+        return res.status(200).json({boards});
+    } catch(err) {
+        return res.status(500).json({error: "Failed to fetch boards"});
+    }
+});
+
