@@ -121,3 +121,26 @@ router.put("/board", async (req: AuthRequest, res) => {
     }
 });
 
+
+//DELETE BOARD ROUTE
+router.delete("/board", async(req: AuthRequest, res) => {
+    try {
+        const {boardId} = req.body;
+        if(!boardId){
+            return res.status(400).json({
+                error:"boardId is required"
+            });
+        }
+
+        await prisma.board.delete({where: {id: boardId}});
+        return res.status(200).json({
+            message: "Board deleted successfully"
+        });
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to delete board"
+        });
+    }
+});
+
+export default router;
