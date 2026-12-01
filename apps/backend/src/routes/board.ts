@@ -96,3 +96,28 @@ router.get("/boards", async(req: AuthRequest, res) => {
     }
 });
 
+
+//UPDATE BOARD ROUTE
+router.put("/board", async (req: AuthRequest, res) => {
+    try {
+        const {boardId, title} = req.body;
+        if(!boardId || !title) {
+            return res.status(400).json({
+                error: "boardId and title are required"
+            });
+        }
+        
+        const updated = await prisma.board.update({
+            where: {id: boardId},
+            data: {title},
+        });
+        return res.status(200).json({
+            message: "Board updated", board: updated
+        });
+    } catch(err) {
+        return res.status(500).json({
+            error: "Failed to update board"
+        });
+    }
+});
+
