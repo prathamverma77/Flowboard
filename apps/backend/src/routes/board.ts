@@ -1,14 +1,14 @@
 import { Router } from "express";
 import { prisma } from "db";
-import { authMiddleware, AuthRequest } from "../middleware/auth";
+import { authMiddleware, type AuthRequest } from "../middleware/auth";
 
-const router = router();
+const router = Router();
 router.use(authMiddleware);
 
 // POST ROUTE TO CREATE A NEW PROJECT BOARD
 router.post("/board", async(req: AuthRequest, res) => {
     try {
-    const {title, argId} = req.body;
+    const {title, orgId} = req.body;
     const userId = req.userId;
 
     if(!title || !orgId) {
@@ -22,7 +22,7 @@ router.post("/board", async(req: AuthRequest, res) => {
         where: {userId_orgId: {userId, orgId}},
     });
     if(!membership) {
-        return resolveSync.status(403).json({
+        return res.status(403).json({
             error: "You are not a member of this organization"
         });
     }
@@ -40,7 +40,7 @@ router.post("/board", async(req: AuthRequest, res) => {
                 ],
             },
         },
-        inclue: {
+        include: {
             sections: true,
         },
     });
@@ -59,7 +59,7 @@ router.post("/board", async(req: AuthRequest, res) => {
 //GET BOARDS ROUTE
 router.get("/boards", async(req: AuthRequest, res) => {
     try{
-        const {orgId} = req.body;
+        const {orgId} = req.query;
         const userId = req.userId;
 
         if(!orgId || typeof orgId !== "string"){
