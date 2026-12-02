@@ -33,7 +33,7 @@ router.post("/section", async(req:AuthRequest, res) =>{
 //GET ROUTER TO GET THE SECTIONS CREATED
 router.get("/sections", async (req:AuthRequest, res) =>{
     try {
-        const {boardId} = req.body;
+        const {boardId} = req.query;
         if(!boardId || typeof boardId !== "string") {
             return res.status(400).json({
                 error:"boardId query param is required"
@@ -83,7 +83,7 @@ router.put("/section", async(req: AuthRequest, res) => {
 
 
 //DELETE ROUTER IN SECTIONS
-router.delete("section", async(req:AuthRequest, res) =>{
+router.delete("/section", async(req:AuthRequest, res) =>{
     try {
         const {sectionId} = req.body;
         if(!sectionId){
