@@ -58,3 +58,33 @@ router.get("/issues", async(req:AuthRequest, res) => {
         });
     }
 });
+
+
+//GET ROUTER FOR SINGLE FETCH ISSUE
+router.get("/issue/:issueId", async(req:AuthRequest, res) =>{
+    try{
+        const {issueId} = req.params;
+
+        const issue = await prisma.issue.findUnique({
+            where: {id: issueId},
+            include:{
+                section: true,
+                board: true,
+            },
+        });
+
+        if(!issue) {
+            res.status(404).json({
+                error:"Issue not found"
+            });
+        }
+        
+        return res.status(200).json({
+            issue
+        });
+    } catch (err) {
+        return res.status(500).json({
+            error:"Failed to fetch issue"
+        });
+    }
+});
