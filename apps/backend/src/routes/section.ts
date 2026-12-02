@@ -28,3 +28,30 @@ router.post("/section", async(req:AuthRequest, res) =>{
         })
     }
 });
+
+
+//GET ROUTER TO GET THE SECTIONS CREATED
+router.get("/sections", async (req:AuthRequest, res) =>{
+    try {
+        const {boardId} = req.body;
+        if(!boardId || typeof boardId !== "string") {
+            return res.status(400).json({
+                error:"boardId query param is required"
+            })
+        };
+
+        const sections = await prisma.section.findMany({
+            where: {boardId},
+            include: {issues: true},
+            orderBy: {createdAt: "asc"},
+        });
+        return res.status(200).json({
+            sections
+        });
+
+    } catch (err) {
+        return res.status(500).json({
+            error: "Failed to fetch sections"
+        });
+    }
+});
