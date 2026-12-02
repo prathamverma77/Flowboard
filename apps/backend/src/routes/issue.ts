@@ -74,7 +74,7 @@ router.get("/issue/:issueId", async(req:AuthRequest, res) =>{
         });
 
         if(!issue) {
-            res.status(404).json({
+            return res.status(404).json({
                 error:"Issue not found"
             });
         }
@@ -85,6 +85,34 @@ router.get("/issue/:issueId", async(req:AuthRequest, res) =>{
     } catch (err) {
         return res.status(500).json({
             error:"Failed to fetch issue"
+        });
+    }
+});
+
+
+//PUT ROUTER TO UPDATE ISSUE
+router.put("/issue", async(req: AuthRequest, res) => {
+    try {
+        const {issueId, title, description} = req.body;
+        if(!issueId){
+            return res.status(400).json({
+                error: "issueId is required"
+            })
+        };
+
+        const updated = await prisma.issue.update({
+            where: {id: issueId},
+            data: {
+                ...(title && {title}),
+                ...(description !== undefined && {description}),
+            },
+        });
+        return res.status(200).json({
+            message: "Issue updated", issue: updated
+        });
+    } catch(err) {
+        return res.status(500).json({
+            error: "Failed to update the issue"
         });
     }
 });
