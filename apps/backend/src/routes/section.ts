@@ -55,3 +55,29 @@ router.get("/sections", async (req:AuthRequest, res) =>{
         });
     }
 });
+
+
+//PUT ROUTER IN SECTIONS TO UPDATE THE TITLE
+router.put("/section", async(req: AuthRequest, res) => {
+    try {
+        const {sectionId, title} = req.body;
+        if(!sectionId || !title) {
+            return res.status(400).json({
+                error: "sectionId and title are required"
+            });
+        }
+
+        const updated = await prisma.section.update({
+            where: {id: sectionId},
+            data: {title},
+        });
+        return res.status(200).json({
+            message:"Section updated", section: updated
+        });
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to update section"
+        });
+    }
+});
+
