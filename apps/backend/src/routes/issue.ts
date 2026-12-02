@@ -65,6 +65,11 @@ router.get("/issue/:issueId", async(req:AuthRequest, res) =>{
     try{
         const {issueId} = req.params;
 
+        if(typeof issueId !== "string" || !issueId) {
+            return res.status(400).json({
+                error:"Invalid issueId"
+            });
+        }
         const issue = await prisma.issue.findUnique({
             where: {id: issueId},
             include:{
@@ -113,6 +118,43 @@ router.put("/issue", async(req: AuthRequest, res) => {
     } catch(err) {
         return res.status(500).json({
             error: "Failed to update the issue"
+        });
+    }
+});
+
+
+//PUT ROUTER FOR MOVE 
+router.put("/issue/move", async(req:AuthRequest, res) => {
+    try {
+        const {issueId, toSectionId} = req.body;
+        if(!issueId || !toSectionId) {
+            return res.status(400).json({
+                error:"issueId and toSectionId are required"
+            });
+        }
+
+        //verify the destination section exists
+        const targetSection = await prisma.section.findUnique({
+            where: {id: toSectionId}
+        });
+        if(!targetSection) {
+            return res.status(404).json({
+                error:"Destination section not found"
+            });
+        }
+
+        //update the card's sectionId
+        const movedIssue = await prisma.issue.update({
+            where: {id: issueId},
+            data: {sectionId: toSectionId},
+        });
+
+        return res.status(200).json({
+            message:"Card moved successfully", issue:movedIssue
+        });
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to move card"
         });
     }
 });
