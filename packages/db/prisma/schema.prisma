@@ -13,11 +13,20 @@ enum Role {
   MEMBER
 }
 
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
 model User {
   id          String       @id @default(cuid())
   email       String       @unique
+  name        String?
   password    String
   memberships Membership[]
+  comments    Comment[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 }
@@ -43,6 +52,7 @@ model Membership {
   updatedAt    DateTime     @updatedAt
 
   @@unique([userId, orgId])
+  @@index([orgId])
 }
 
 model Board {
@@ -54,26 +64,51 @@ model Board {
   issues       Issue[]
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
+
+  @@index([orgId])
 }
 
 model Section {
   id        String   @id @default(cuid())
   title     String
+  position  Int      @default(0)
   boardId   String
   board     Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
   issues    Issue[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([boardId])
 }
 
 model Issue {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   title       String
   description String?
+  position    Int       @default(0)
+  priority    Priority  @default(MEDIUM)
   boardId     String
   sectionId   String
-  board       Board    @relation(fields: [boardId], references: [id], onDelete: Cascade)
-  section     Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  board       Board     @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  section     Section   @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  comments    Comment[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([boardId])
+  @@index([sectionId])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String
+  issueId   String
+  userId    String
+  issue     Issue    @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([issueId])
+  @@index([userId])
 }
