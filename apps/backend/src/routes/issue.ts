@@ -164,7 +164,10 @@ router.put("/issue/move", async(req:AuthRequest, res) => {
 //DELETE ROUTER FOR ISSUE
 router.delete("/issue", async(req:AuthRequest, res) =>{
     try {
-        const {issueId} = req.params;
+        const { issueId } = req.body;
+        if (!issueId) {
+        return res.status(400).json({ error: "issueId is required" });
+        }
 
         if(typeof issueId !== "string" || !issueId) {
             return res.status(400).json({
