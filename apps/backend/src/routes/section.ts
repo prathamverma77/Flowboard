@@ -81,3 +81,29 @@ router.put("/section", async(req: AuthRequest, res) => {
     }
 });
 
+
+//DELETE ROUTER IN SECTIONS
+router.delete("section", async(req:AuthRequest, res) =>{
+    try {
+        const {sectionId} = req.body;
+        if(!sectionId){
+            return res.status(400).json({
+                error:"sectionId is required"
+            });
+        }
+
+        await prisma.section.delete({
+            where: {id: sectionId}
+        });
+        return res.status(200).json({
+            message: "Section deleted"
+        })
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to delete section"
+        })
+    }
+    
+});
+
+export default router;
