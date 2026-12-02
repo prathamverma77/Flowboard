@@ -35,3 +35,26 @@ router.post("/issue", async(req:AuthRequest , res) => {
     }
 });
 
+
+//GET ROUTER TO FETCH ALL ISSUES
+router.get("/issues", async(req:AuthRequest, res) => {
+    try {
+        const {boardId, sectionId} = req.query;
+
+        const whereClause: any = {};
+        if(boardId) whereClause.boardId = String(boardId);
+        if(sectionId) whereClause.sectionId = String(sectionId);
+
+        const issues = await prisma.issue.findMany({
+            where: whereClause,
+            orderBy: {createdAt: "desc"},
+        });
+        return res.status(200).json({
+            issues
+        });
+    } catch(err){
+        return res.status(500).json({
+            error:"Failed to fetch issues"
+        });
+    }
+});
