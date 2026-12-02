@@ -158,3 +158,30 @@ router.put("/issue/move", async(req:AuthRequest, res) => {
         });
     }
 });
+
+
+
+//DELETE ROUTER FOR ISSUE
+router.delete("/issue", async(req:AuthRequest, res) =>{
+    try {
+        const {issueId} = req.params;
+
+        if(typeof issueId !== "string" || !issueId) {
+            return res.status(400).json({
+                error:"Invalid issueId"
+            });
+        }
+        await prisma.issue.delete({
+            where:{id: issueId}
+        });
+        return res.status(200).json({
+            message:"Issue deleted successfully"
+        });
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to delete issue"
+        });
+    }
+});
+
+export default router;
