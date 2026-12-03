@@ -9,12 +9,16 @@
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/ws": "^8.18.1",
-    "add": "^2.0.9",
     "bun": "^1.4.2",
     "ws": "^8.21.3"
   },
   "peerDependencies": {
     "typescript": "^7"
+  },
+  "dependencies": {
+    "db": "*",
+    "jsonwebtoken": "^9.0.3"
   }
 }
