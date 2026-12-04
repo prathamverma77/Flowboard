@@ -1,12 +1,11 @@
-import {IncomingMessage} from "node:http";
+import type {IncomingMessage} from "node:http";
 import jwt from "jsonwebtoken";
 import {prisma} from "db";
-import { error } from "node:console";
 
 //MUST BE MATCHING JWT_SECRET 
-const JWT_SECRET = process.env.JWT_SECRET; 
+const JWT_SECRET = process.env.JWT_SECRET || "flowboard_jwt_secret_dev_123"; 
 
-export function verifyWToken(req: IncomingMessage): string | null{
+export function verifyWsToken(req: IncomingMessage): string | null{
     try {
         const requestUrl = req.url || "/";
         const url = new URL(requestUrl, "http://localhost");
@@ -32,7 +31,7 @@ export async function canAccessBoard(userId: string, boardId: string): Promise<b
         });
 
         if(!board) {
-            return false;;
+            return false;
         }
 
         const membership = await prisma.membership.findUnique({
@@ -40,8 +39,8 @@ export async function canAccessBoard(userId: string, boardId: string): Promise<b
                 userId_orgId:  {
                     userId,
                     orgId: board.orgId,
-                };
-            };
+                },
+            },
             select: {id:true},
         });
         return Boolean(membership);

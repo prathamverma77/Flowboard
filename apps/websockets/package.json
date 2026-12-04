@@ -18,7 +18,7 @@
     "typescript": "^7"
   },
   "dependencies": {
-    "db": "*",
+    "db": "workspace:*",
     "jsonwebtoken": "^9.0.3"
   }
 }
