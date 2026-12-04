@@ -65,4 +65,45 @@ class RoomManager {
         return results;
     }
 
+    //returns deduplicated list of onoline userIds currently in a board room
+    getOnlineUsers(boardId: string): string[] {
+        const room = this.rooms.get(boardId);
+        if(!room){
+            return [];
+        }
+        const uniqueUserIds = new Set<string>();
+        for(const client of room) {
+            uniqueUserIds.add(client.userId);
+        }
+
+        return Array.from(uniqueUserIds);
+    }
+
+    //sends a typed message to a single socket safely
+    send(socket: AuthenticatedSocket, message: ServerToClientMessage): void {
+        if(socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify(message));
+        }
+    }
+
+    //brodcasts a typed message to everyone in a board room (optionally excluding sender)
+    broadcast(
+        boardId: string,
+        message: ServerToClientMessage,
+        excludeSocket?: AuthenticatedSocket
+    ): void {
+        const room = this.rooms.get(boardId);
+        if(!room){
+            return ;
+        }
+
+        const payload = JSON.stringify(message);
+        for(const client of room) {
+            if(client !== excludeSocket && client.readyState === WebSocket.OPEN){
+                client.send(payload);
+            }
+        }
+    }
 }
+
+export const roomManager = new RoomManager();
