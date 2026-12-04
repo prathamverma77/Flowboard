@@ -1,58 +1,52 @@
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
+import { verifyWsToken } from "./src/auth";
+import { handleBoardMessage } from "./src/boardEvents";
+import { roomManager } from "./src/roomManager";
+import type { AuthenticatedSocket } from "./src/types";
 
-const server = new WebSocketServer({ port: 3002 });
 
-const ROOMS: any = {};
+const PORT= Number(process.env.WS_PORT) || 3002;
+const server = new WebSocketServer ({port: PORT});
 
-server.on("connection", (socket) => {
+server.on("connection", (rawSocket, req) =>{
+    const userId = verifyWsToken(req);
+
+    if(!userId) {
+        rawSocket.close(4001, "Unauthorized: Missing or invalid JWT token");
+        return;
+    }
+
+    const socket = rawSocket as AuthenticatedSocket;
+    socket.userId = userId;
+    socket.joinedBoards = new Set<string>();
+    socket.isAlive = true;
+
+    socket.on("pong", () => {
+        socket.isAlive =  true;
+    });
+
     socket.on("message", (data) => {
-        const parsedData = JSON.parse(data.toString());
-
-        if (parsedData.type === "join") {
-            const boardId = parsedData.data.boardId;
-            if (!ROOMS[boardId]) {
-                ROOMS[boardId] = [];
-            }
-            const newUserId = Math.random();
-            ROOMS[boardId].push({ userId: newUserId, socket: socket });
-
-            for (let i = 0; i < ROOMS[boardId].length; i++) {
-                const user = ROOMS[boardId][i];
-                user.socket.send(
-                    JSON.stringify({
-                        type: "join",
-                        userId: newUserId,
-                    })
-                );
-            }
-
-            socket.send(
-                JSON.stringify({
-                    type: "initial_state",
-                    users: ROOMS[boardId]
-                        .filter((x: any) => x.userId != newUserId)
-                        .map((u: any) => u.userId),
-                })
-            );
-        }
+        void handleBoardMessage(socket,data);
     });
 
     socket.on("close", () => {
-        Object.entries(ROOMS).forEach(([roomId, users]: [string, any]) => {
-            const userExists = users.find((u: any) => u.socket == socket);
-            if (userExists) {
-                ROOMS[roomId] = users.filter((x: any) => x.socket != socket);
-                ROOMS[roomId].forEach(({ socket }: any) =>
-                    socket.send(
-                        JSON.stringify({
-                            type: "leave",
-                            userId: userExists.userId,
-                        })
-                    )
-                );
+        const leftRooms = roomManager.leaveAllRooms(socket);
+        for(const {boardId, wentOffline} of leftRooms) {
+            if(wentOffline) {
+                roomManager.broadcast(boardId, {
+                    type: "user_left",
+                    boardId,
+                    userId: socket.userId,
+                });
             }
-        });
+        }
+    });
+
+    socket.on("error",(err) => {
+        console.error(`Websocket error for user ${socket.userId}:`, err);
     });
 });
 
-console.log("ws server started on port 3002");
+
+
+// heart beat interval every 30s to clean up dropped / zombie connections
