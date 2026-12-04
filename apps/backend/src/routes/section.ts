@@ -42,8 +42,12 @@ router.get("/sections", async (req:AuthRequest, res) =>{
 
         const sections = await prisma.section.findMany({
             where: {boardId},
-            include: {issues: true},
-            orderBy: {createdAt: "asc"},
+            include: {
+                issues: {
+                    orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+                },
+            },
+            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
         });
         return res.status(200).json({
             sections

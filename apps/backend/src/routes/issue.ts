@@ -1,9 +1,23 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { type AuthRequest, authMiddleware } from "../middleware/auth";
 import { prisma } from "db";
 
 const router = Router();
 router.use(authMiddleware);
+
+async function deleteIssueHandler(issueId: unknown, res: Response) {
+    if (typeof issueId !== "string" || !issueId) {
+        return res.status(400).json({ error: "Invalid issueId" });
+    }
+
+    await prisma.issue.delete({
+        where: { id: issueId },
+    });
+    return res.status(200).json({
+        message: "Issue deleted successfully",
+        issueId,
+    });
+}
 
 //POST ROUTER TO CREATE ISSUE
 router.post("/issue", async(req:AuthRequest , res) => {
@@ -47,7 +61,7 @@ router.get("/issues", async(req:AuthRequest, res) => {
 
         const issues = await prisma.issue.findMany({
             where: whereClause,
-            orderBy: {createdAt: "desc"},
+            orderBy: [{ position: "asc" }, { createdAt: "desc" }],
         });
         return res.status(200).json({
             issues
@@ -75,6 +89,12 @@ router.get("/issue/:issueId", async(req:AuthRequest, res) =>{
             include:{
                 section: true,
                 board: true,
+                comments: {
+                    orderBy: { createdAt: "asc" },
+                    include: {
+                        user: { select: { id: true, email: true, name: true } },
+                    },
+                },
             },
         });
 
@@ -126,14 +146,22 @@ router.put("/issue", async(req: AuthRequest, res) => {
 //PUT ROUTER FOR MOVE 
 router.put("/issue/move", async(req:AuthRequest, res) => {
     try {
-        const {issueId, toSectionId} = req.body;
+        const {issueId, toSectionId, position} = req.body;
         if(!issueId || !toSectionId) {
             return res.status(400).json({
                 error:"issueId and toSectionId are required"
             });
         }
 
-        //verify the destination section exists
+        const existingIssue = await prisma.issue.findUnique({
+            where: {id: issueId},
+            select: {id: true, boardId: true},
+        });
+        if (!existingIssue) {
+            return res.status(404).json({ error: "Issue not found" });
+        }
+
+        //verify the destination section exists and belongs to the same board
         const targetSection = await prisma.section.findUnique({
             where: {id: toSectionId}
         });
@@ -142,11 +170,19 @@ router.put("/issue/move", async(req:AuthRequest, res) => {
                 error:"Destination section not found"
             });
         }
+        if (targetSection.boardId !== existingIssue.boardId) {
+            return res.status(400).json({
+                error: "Cannot move issue to a section in another board"
+            });
+        }
 
-        //update the card's sectionId
+        //update the card's sectionId (and optional position)
         const movedIssue = await prisma.issue.update({
             where: {id: issueId},
-            data: {sectionId: toSectionId},
+            data: {
+                sectionId: toSectionId,
+                ...(typeof position === "number" && { position }),
+            },
         });
 
         return res.status(200).json({
@@ -161,25 +197,21 @@ router.put("/issue/move", async(req:AuthRequest, res) => {
 
 
 
-//DELETE ROUTER FOR ISSUE
+//DELETE ROUTER FOR ISSUE (URL param)
+router.delete("/issue/:issueId", async(req:AuthRequest, res) =>{
+    try {
+        return await deleteIssueHandler(req.params.issueId, res);
+    } catch(err) {
+        return res.status(500).json({
+            error:"Failed to delete issue"
+        });
+    }
+});
+
+//DELETE ROUTER FOR ISSUE (request body)
 router.delete("/issue", async(req:AuthRequest, res) =>{
     try {
-        const { issueId } = req.body;
-        if (!issueId) {
-        return res.status(400).json({ error: "issueId is required" });
-        }
-
-        if(typeof issueId !== "string" || !issueId) {
-            return res.status(400).json({
-                error:"Invalid issueId"
-            });
-        }
-        await prisma.issue.delete({
-            where:{id: issueId}
-        });
-        return res.status(200).json({
-            message:"Issue deleted successfully"
-        });
+        return await deleteIssueHandler(req.body?.issueId, res);
     } catch(err) {
         return res.status(500).json({
             error:"Failed to delete issue"

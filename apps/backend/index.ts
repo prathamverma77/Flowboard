@@ -1,5 +1,5 @@
 import express from "express";
-// import cors from "cors";
+import cors from "cors";
 
 //Import route handlers
 import authRoutes from "./src/routes/auth";
@@ -13,7 +13,7 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 
 //global middleware
-// app.use(cors());
+app.use(cors());
 app.use(express.json());
 
 //Mount of routes matching with whiteboard
@@ -25,5 +25,5 @@ app.use("/", issueRoutes);
 app.use("/", commentRoutes);
 
 app.listen(PORT, () => {
-    console.log(`Flowboard REST API is litenning on port ${PORT}`)
+    console.log(`Flowboard REST API is listening on port ${PORT}`);
 });

@@ -1,4 +1,4 @@
-import { WebSocket, WebSocketServer } from "ws";
+import { WebSocketServer } from "ws";
 import { verifyWsToken } from "./src/auth";
 import { handleBoardMessage } from "./src/boardEvents";
 import { roomManager } from "./src/roomManager";

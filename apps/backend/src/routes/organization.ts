@@ -13,6 +13,9 @@ router.post("/organization", async (req: AuthRequest, res) => {
     try {
         const {name, description} = req.body;
         const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
 
         if(!name) return res.status(400).json({
             error: "Organization name is required"
@@ -51,6 +54,9 @@ router.post("/organization", async (req: AuthRequest, res) => {
 router.get("/organizations", async (req: AuthRequest, res)=> {
     try{
         const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
 
         const memberships = await prisma.membership.findMany({
             where: {userId},
@@ -70,7 +76,7 @@ router.get("/organizations", async (req: AuthRequest, res)=> {
 
         return res.status(200).json({organizations: orgs});
     } catch (err) {
-        res.status(500).json({
+        return res.status(500).json({
             error: "Failed to fetch organizations"
         });
     }
@@ -81,7 +87,13 @@ router.get("/organizations", async (req: AuthRequest, res)=> {
 router.delete("/organization", async (req: AuthRequest, res) => {
     try {
         const {orgId} = req.body;
-        const userId = req.userId!;
+        const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
+        if (!orgId) {
+            return res.status(400).json({ error: "orgId is required" });
+        }
 
         //permission check: must be the Owner
         const membership = await prisma.membership.findUnique({
@@ -108,6 +120,12 @@ router.post("/invite", async(req: AuthRequest, res) => {
     try{
         const {email, orgId} = req.body;
         const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
+        if (!email || !orgId) {
+            return res.status(400).json({ error: "email and orgId are required" });
+        }
 
         //verify inviter is OWNER or ADMIN
         const inviter = await prisma.membership.findUnique({
@@ -158,7 +176,13 @@ router.post("/invite", async(req: AuthRequest, res) => {
 router.post("/accept", async (req: AuthRequest, res) => {
     try {
         const {orgId} = req.body;
-        const userId = req.userId!;
+        const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
+        if (!orgId) {
+            return res.status(400).json({ error: "orgId is required" });
+        }
 
         //creates the membership if not already joined
         const membership = await prisma.membership.upsert({
@@ -187,6 +211,12 @@ router.delete("/membership", async (req: AuthRequest, res) => {
     try {
         const {userId: targetUserId, orgId} = req.body;
         const currentUserId = req.userId;
+        if (!currentUserId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
+        if (!targetUserId || !orgId) {
+            return res.status(400).json({ error: "userId and orgId are required" });
+        }
 
         const currentUserMembership = await prisma.membership.findUnique({
             where: {userId_orgId: {userId: currentUserId, orgId}},

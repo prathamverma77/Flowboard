@@ -10,6 +10,9 @@ router.post("/board", async(req: AuthRequest, res) => {
     try {
     const {title, orgId} = req.body;
     const userId = req.userId;
+    if (!userId) {
+        return res.status(401).json({ error: "Unauthorized" });
+    }
 
     if(!title || !orgId) {
         return res.status(400).json({
@@ -61,6 +64,9 @@ router.get("/boards", async(req: AuthRequest, res) => {
     try{
         const {orgId} = req.query;
         const userId = req.userId;
+        if (!userId) {
+            return res.status(401).json({ error: "Unauthorized" });
+        }
 
         if(!orgId || typeof orgId !== "string"){
             return res.status(400).json({
@@ -82,8 +88,11 @@ router.get("/boards", async(req: AuthRequest, res) => {
             where: {orgId},
             include: {
                 sections: {
+                    orderBy: [{ position: "asc" }, { createdAt: "asc" }],
                     include: {
-                        issues: true, //it'll return full nested kanban data for instant fronend rendering
+                        issues: {
+                            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+                        }, //it'll return full nested kanban data for instant fronend rendering
                     },
                 },
             },
