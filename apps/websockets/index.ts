@@ -50,3 +50,22 @@ server.on("connection", (rawSocket, req) =>{
 
 
 // heart beat interval every 30s to clean up dropped / zombie connections
+
+const heartbeatInterval = setInterval(() => {
+    for(const client of server.clients) {
+        const socket = client as AuthenticatedSocket;
+
+        if(!socket.isAlive) {
+            socket.terminate();
+            continue;
+        }
+        socket.isAlive = false;
+        socket.ping();
+    }
+    }, 30_000);
+
+    server.on("close", () => {
+        clearInterval(heartbeatInterval);
+    });
+
+console.log(`Flowboard websocket server started on port ${PORT}`);
