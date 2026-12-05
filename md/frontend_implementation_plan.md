@@ -1,7 +1,7 @@
-# FlowBoard: Complete Frontend Architecture & Implementation Guide
+# FlowBoard: Complete Frontend Architecture & Implementation Guide (Tailwind CSS)
 
-> **Purpose of this document:** Complete architecture, routing flow, state/WebSocket sync design, and clean, production-ready per-file TypeScript code for `apps/frontend` (React 19 + Vite + `react-router-dom`).  
-> UI styling is intentionally minimal inline/basic CSS so the **logic, API integration, and real-time WebSocket sync** stay 100% clear and easy to follow.
+> **Purpose of this document:** Complete architecture, routing flow, Tailwind CSS v4 setup, state/WebSocket sync design, and clean, production-ready per-file TypeScript code for `apps/frontend` (React 19 + Vite 6 + Tailwind CSS + `react-router-dom`).  
+> The UI uses clean, minimal **Tailwind CSS** utility classes (zero inline style clutter) so the **logic, API integration, and real-time WebSocket sync** remain the top priority.
 
 ---
 
@@ -9,20 +9,24 @@
 1. [Frontend Architecture & Data Flow](#1-frontend-architecture--data-flow)
 2. [Routes & User Flow](#2-routes--user-flow)
 3. [Folder Structure & File Responsibilities](#3-folder-structure--file-responsibilities)
-4. [Setup & Dependencies (`package.json`)](#4-setup--dependencies)
+4. [Setup & Dependencies (Tailwind CSS v4 + Router)](#4-setup--dependencies-tailwind-css-v4--router)
 5. [Complete Code Per File](#5-complete-code-per-file)
-   - [`src/types/index.ts`](#file-1-appsfrontendsrctypesindexts)
-   - [`src/lib/api.ts`](#file-2-appsfrontendsrclibapits)
-   - [`src/context/AuthContext.tsx`](#file-3-appsfrontendsrccontextauthcontexttsx)
-   - [`src/hooks/useBoardSocket.ts`](#file-4-appsfrontendsrchooksuseboardsocketts)
-   - [`src/components/Navbar.tsx`](#file-5-appsfrontendsrccomponentsnavbartsx)
-   - [`src/components/IssueModal.tsx`](#file-6-appsfrontendsrccomponentsissuemodaltsx)
-   - [`src/pages/AuthPage.tsx`](#file-7-appsfrontendsrcpagesauthpagetsx)
-   - [`src/pages/OrganizationsPage.tsx`](#file-8-appsfrontendsrcpagesorganizationspagetsx)
-   - [`src/pages/BoardsPage.tsx`](#file-9-appsfrontendsrcpagesboardspagetsx)
-   - [`src/pages/BoardPage.tsx`](#file-10-appsfrontendsrcpagesboardpagetsx)
-   - [`src/App.tsx`](#file-11-appsfrontendsrcapptsx)
-   - [`src/main.tsx`](#file-12-appsfrontendsrcmaintsx)
+   - [`apps/frontend/index.html`](#file-1-appsfrontendindexhtml)
+   - [`apps/frontend/vite.config.ts`](#file-2-appsfrontendviteconfigts)
+   - [`apps/frontend/src/index.css`](#file-3-appsfrontendsrcindexcss)
+   - [`apps/frontend/src/vite-env.d.ts`](#file-4-appsfrontendsrcvite-envdts)
+   - [`apps/frontend/src/types/index.ts`](#file-5-appsfrontendsrctypesindexts)
+   - [`apps/frontend/src/lib/api.ts`](#file-6-appsfrontendsrclibapits)
+   - [`apps/frontend/src/context/AuthContext.tsx`](#file-7-appsfrontendsrccontextauthcontexttsx)
+   - [`apps/frontend/src/hooks/useBoardSocket.ts`](#file-8-appsfrontendsrchooksuseboardsocketts)
+   - [`apps/frontend/src/components/Navbar.tsx`](#file-9-appsfrontendsrccomponentsnavbartsx)
+   - [`apps/frontend/src/components/IssueModal.tsx`](#file-10-appsfrontendsrccomponentsissuemodaltsx)
+   - [`apps/frontend/src/pages/AuthPage.tsx`](#file-11-appsfrontendsrcpagesauthpagetsx)
+   - [`apps/frontend/src/pages/OrganizationsPage.tsx`](#file-12-appsfrontendsrcpagesorganizationspagetsx)
+   - [`apps/frontend/src/pages/BoardsPage.tsx`](#file-13-appsfrontendsrcpagesboardspagetsx)
+   - [`apps/frontend/src/pages/BoardPage.tsx`](#file-14-appsfrontendsrcpagesboardpagetsx)
+   - [`apps/frontend/src/App.tsx`](#file-15-appsfrontendsrcapptsx)
+   - [`apps/frontend/src/main.tsx`](#file-16-appsfrontendsrcmaintsx)
 
 ---
 
@@ -42,7 +46,8 @@ flowchart TD
 1. **Zero external state libraries (no Redux/Zustand):** Global auth lives in a small `AuthContext`; each page owns its own data via clean `useState` + `useEffect`.
 2. **One `apiFetch` helper:** Automatically injects `Authorization: Bearer <token>`, parses JSON, throws readable backend error messages, and clears stale tokens on `401`.
 3. **One `useBoardSocket` hook:** Handles WebSocket connection (`?token=...`), `join_board` / `leave_board`, online presence (`room_state`, `user_joined`, `user_left`), and live event callbacks.
-4. **Native HTML5 Drag-and-Drop:** Uses built-in `draggable`, `onDragStart`, `onDragOver`, and `onDrop` (plus a quick fallback dropdown in the card modal) instead of heavy external DnD libraries—zero React 19 compatibility issues.
+4. **Native HTML5 Drag-and-Drop:** Uses built-in `draggable`, `onDragStart`, `onDragOver`, and `onDrop` (plus a quick fallback `<select>` in the issue modal) instead of heavy external DnD libraries—zero React 19 compatibility issues.
+5. **Tailwind CSS v4 (`@tailwindcss/vite`):** Zero `tailwind.config.js` boilerplate needed with Vite 6—just `@import "tailwindcss";` in `src/index.css`.
 
 ---
 
@@ -54,7 +59,7 @@ flowchart TD
 | `/signup` | `AuthPage` | Public only | Register (`POST /signup`), save JWT, redirect to `/orgs` |
 | `/orgs` | `OrganizationsPage` | Yes | List orgs (`GET /organizations`), create org, delete org (`OWNER`), invite teammate by email (`POST /invite`), join via orgId (`POST /accept`), leave org (`DELETE /membership`) |
 | `/orgs/:orgId/boards` | `BoardsPage` | Yes | List boards (`GET /boards?orgId=...`), create board (auto-creates *To Do / In Progress / Done*), rename board, delete board |
-| `/orgs/:orgId/boards/:boardId` | `BoardPage` | Yes | Full Kanban board: live online users bar, rename board, add/rename/delete columns (`Section`), add/drag-and-drop/edit/delete cards (`Issue`), live comments (`IssueModal`), real-time WebSocket sync |
+| `/orgs/:orgId/boards/:boardId` | `BoardPage` | Yes | Full Kanban board: live online users bar, add/rename/delete columns (`Section`), add/drag-and-drop/edit/delete cards (`Issue`), live comments (`IssueModal`), real-time WebSocket sync |
 | `*` | Redirect | — | Redirects to `/orgs` (if logged in) or `/signin` |
 
 ---
@@ -63,16 +68,17 @@ flowchart TD
 
 ```text
 apps/frontend/
-├── index.html
-├── package.json
-├── tsconfig.json
-├── vite.config.ts
+├── index.html                       # Clean HTML shell (title + root mount)
+├── package.json                     # Dependencies: react, react-dom, react-router-dom, tailwindcss, @tailwindcss/vite
+├── tsconfig.json                    # Existing strict TS config
+├── vite.config.ts                   # Registers react() and tailwindcss() plugins on port 5173
 └── src/
+    ├── index.css                    # Tailwind CSS v4 entrypoint (@import "tailwindcss";)
     ├── vite-env.d.ts                # Vite client types (enables import.meta.env)
-    ├── main.tsx                     # Wraps <App /> with <BrowserRouter> and <AuthProvider>
+    ├── main.tsx                     # Imports index.css, wraps <App /> in <BrowserRouter> + <AuthProvider>
     ├── App.tsx                      # Defines routes + ProtectedRoute / PublicOnlyRoute wrappers
     ├── types/
-    │   └── index.ts                 # All TypeScript interfaces matching Prisma models + WS protocol
+    │   └── index.ts                 # TypeScript interfaces matching Prisma models + WS protocol
     ├── lib/
     │   └── api.ts                   # Fetch wrapper attaching JWT and throwing clean backend errors
     ├── context/
@@ -91,13 +97,14 @@ apps/frontend/
 
 ---
 
-## 4. Setup & Dependencies
+## 4. Setup & Dependencies (Tailwind CSS v4 + Router)
 
-Only **`react-router-dom`** needs to be installed in `apps/frontend`:
+Inside `apps/frontend`, install `react-router-dom` and Tailwind CSS v4:
 
 ```bash
 cd apps/frontend
 bun add react-router-dom
+bun add -d tailwindcss @tailwindcss/vite
 ```
 
 *(Optional `apps/frontend/.env` if you deploy later — defaults to `http://localhost:3001` and `ws://localhost:3002`)*:
@@ -110,12 +117,69 @@ VITE_WS_URL=ws://localhost:3002
 
 ## 5. Complete Code Per File
 
-> [!NOTE]
-> Add `apps/frontend/src/vite-env.d.ts` with `/// <reference types="vite/client" />` so TypeScript recognizes `import.meta.env`.
+---
+
+### File 1: `apps/frontend/index.html`
+
+**Why:** Replaces the old dark-mode inline `<body>` styles from the WS tester with a clean HTML shell controlled by Tailwind classes.
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FlowBoard</title>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+```
 
 ---
 
-### File 1: `apps/frontend/src/types/index.ts`
+### File 2: `apps/frontend/vite.config.ts`
+
+**Why:** Enables the `@tailwindcss/vite` plugin alongside `@vitejs/plugin-react`.
+
+```typescript
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    port: 5173,
+  },
+});
+```
+
+---
+
+### File 3: `apps/frontend/src/index.css`
+
+**Why:** Single-line Tailwind CSS v4 entry stylesheet imported by `main.tsx`.
+
+```css
+@import "tailwindcss";
+```
+
+---
+
+### File 4: `apps/frontend/src/vite-env.d.ts`
+
+**Why:** Provides TypeScript definitions for `import.meta.env.VITE_*`.
+
+```typescript
+/// <reference types="vite/client" />
+```
+
+---
+
+### File 5: `apps/frontend/src/types/index.ts`
 
 **Why:** Centralizes exact TypeScript types matching your Prisma schema (`User`, `Organization`, `Board`, `Section`, `Issue`, `Comment`) and WebSocket events (`apps/websockets/src/types.ts`).
 
@@ -225,7 +289,7 @@ export type IncomingWsMessage =
 
 ---
 
-### File 2: `apps/frontend/src/lib/api.ts`
+### File 6: `apps/frontend/src/lib/api.ts`
 
 **Why:** Keeps `fetch` boilerplate, base URL, `Authorization: Bearer <token>` injection, and error parsing out of UI components.
 
@@ -270,7 +334,7 @@ export async function apiFetch<T>(
 
 ---
 
-### File 3: `apps/frontend/src/context/AuthContext.tsx`
+### File 7: `apps/frontend/src/context/AuthContext.tsx`
 
 **Why:** Provides `user`, `token`, `signin`, `signup`, and `signout` across the entire app and persists login across page refreshes via `localStorage`.
 
@@ -357,7 +421,7 @@ export function useAuth(): AuthContextValue {
 
 ---
 
-### File 4: `apps/frontend/src/hooks/useBoardSocket.ts`
+### File 8: `apps/frontend/src/hooks/useBoardSocket.ts`
 
 **Why:** Isolates WebSocket connection, JWT handshake (`?token=...`), `join_board` / `leave_board`, active user presence, and automatic reconnection cleanly out of `BoardPage.tsx`.
 
@@ -474,7 +538,7 @@ export function useBoardSocket({
 
 ---
 
-### File 5: `apps/frontend/src/components/Navbar.tsx`
+### File 9: `apps/frontend/src/components/Navbar.tsx`
 
 **Why:** Shared header showing navigation back to Organizations, current user email, and Sign Out button.
 
@@ -492,29 +556,25 @@ export default function Navbar() {
   };
 
   return (
-    <header
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        padding: "12px 20px",
-        borderBottom: "1px solid #ddd",
-        background: "#fafafa",
-      }}
-    >
-      <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
-        <Link to="/orgs" style={{ fontWeight: 700, textDecoration: "none", color: "#111" }}>
+    <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
+      <div className="flex items-center gap-4">
+        <Link to="/orgs" className="text-lg font-bold text-slate-900">
           FlowBoard
         </Link>
-        <Link to="/orgs" style={{ fontSize: 14, color: "#555" }}>
+        <Link to="/orgs" className="text-sm text-slate-600 hover:text-slate-900">
           Organizations
         </Link>
       </div>
 
       {user && (
-        <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-          <span style={{ fontSize: 13, color: "#555" }}>{user.email}</span>
-          <button onClick={handleLogout}>Sign Out</button>
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-slate-600">{user.email}</span>
+          <button
+            onClick={handleLogout}
+            className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
+          >
+            Sign Out
+          </button>
         </div>
       )}
     </header>
@@ -524,9 +584,9 @@ export default function Navbar() {
 
 ---
 
-### File 6: `apps/frontend/src/components/IssueModal.tsx`
+### File 10: `apps/frontend/src/components/IssueModal.tsx`
 
-**Why:** Keeps issue editing (`PUT /issue`), fallback column moving (`PUT /issue/move`), deleting (`DELETE /issue/:issueId`), and full comment CRUD (`GET /comments`, `POST /comment`, `PUT /comment`, `DELETE /comment/:commentId`) in a self-contained modal—emitting WS events on every change.
+**Why:** Keeps issue editing (`PUT /issue`), fallback column moving (`PUT /issue/move`), deleting (`DELETE /issue/:issueId`), and full comment CRUD (`POST /comment`, `PUT /comment`, `DELETE /comment/:commentId`) in a self-contained modal—emitting WS events on every change.
 
 ```typescript
 import React, { useEffect, useState } from "react";
@@ -709,63 +769,54 @@ export default function IssueModal({
   return (
     <div
       onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.45)",
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-        padding: 16,
-      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{
-          background: "#fff",
-          padding: 20,
-          borderRadius: 8,
-          width: "100%",
-          maxWidth: 560,
-          maxHeight: "90vh",
-          overflowY: "auto",
-        }}
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-white p-5 shadow-lg"
       >
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
-          <h3 style={{ margin: 0 }}>Issue Details</h3>
-          <button onClick={onClose}>Close</button>
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-lg font-semibold">Issue Details</h3>
+          <button
+            onClick={onClose}
+            className="rounded border border-slate-300 px-2.5 py-1 text-sm hover:bg-slate-100"
+          >
+            Close
+          </button>
         </div>
 
-        {error && <p style={{ color: "red", fontSize: 13 }}>{error}</p>}
+        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 
         {loading || !issue ? (
-          <p>Loading issue...</p>
+          <p className="text-sm text-slate-500">Loading issue...</p>
         ) : (
           <>
-            <form onSubmit={handleSaveIssue} style={{ display: "grid", gap: 10 }}>
-              <label>
-                Title
+            <form onSubmit={handleSaveIssue} className="space-y-3">
+              <div>
+                <label className="mb-1 block text-sm font-medium">Title</label>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  style={{ width: "100%", padding: 6, boxSizing: "border-box" }}
+                  className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
                 />
-              </label>
-              <label>
-                Description
+              </div>
+
+              <div>
+                <label className="mb-1 block text-sm font-medium">Description</label>
                 <textarea
                   rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  style={{ width: "100%", padding: 6, boxSizing: "border-box" }}
+                  className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
                 />
-              </label>
-              <label>
-                Column
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-sm font-medium">Column:</label>
                 <select
                   value={issue.sectionId}
                   onChange={(e) => handleMoveSection(e.target.value)}
-                  style={{ marginLeft: 8, padding: 4 }}
+                  className="rounded border border-slate-300 px-2 py-1 text-sm"
                 >
                   {sections.map((sec) => (
                     <option key={sec.id} value={sec.id}>
@@ -773,58 +824,78 @@ export default function IssueModal({
                     </option>
                   ))}
                 </select>
-              </label>
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <button type="submit">Save Changes</button>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="submit"
+                  className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+                >
+                  Save Changes
+                </button>
                 <button
                   type="button"
                   onClick={handleDeleteIssue}
-                  style={{ color: "red" }}
+                  className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
                 >
                   Delete Issue
                 </button>
               </div>
             </form>
 
-            <hr style={{ margin: "20px 0" }} />
+            <hr className="my-5 border-slate-200" />
 
-            <h4 style={{ marginTop: 0 }}>Comments ({comments.length})</h4>
-            <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
+            <h4 className="mb-3 text-sm font-semibold">
+              Comments ({comments.length})
+            </h4>
+
+            <div className="mb-3 space-y-2">
               {comments.map((c) => (
                 <div
                   key={c.id}
-                  style={{ border: "1px solid #e5e5e5", padding: 8, borderRadius: 4 }}
+                  className="rounded border border-slate-200 bg-slate-50 p-2.5 text-sm"
                 >
-                  <div style={{ fontSize: 12, color: "#666", marginBottom: 4 }}>
-                    <strong>{c.user?.email || c.userId}</strong>
+                  <div className="mb-1 text-xs font-medium text-slate-500">
+                    {c.user?.email || c.userId}
                   </div>
 
                   {editingCommentId === c.id ? (
-                    <div style={{ display: "flex", gap: 6 }}>
+                    <div className="flex gap-2">
                       <input
                         value={editingContent}
                         onChange={(e) => setEditingContent(e.target.value)}
-                        style={{ flex: 1, padding: 4 }}
+                        className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
                       />
-                      <button onClick={() => handleSaveCommentEdit(c.id)}>Save</button>
-                      <button onClick={() => setEditingCommentId(null)}>Cancel</button>
+                      <button
+                        onClick={() => handleSaveCommentEdit(c.id)}
+                        className="rounded bg-slate-900 px-2.5 py-1 text-xs text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        onClick={() => setEditingCommentId(null)}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs"
+                      >
+                        Cancel
+                      </button>
                     </div>
                   ) : (
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <div className="flex items-start justify-between gap-2">
                       <span>{c.content}</span>
                       {user?.id === c.userId && (
-                        <div style={{ display: "flex", gap: 6 }}>
+                        <div className="flex shrink-0 gap-2 text-xs">
                           <button
                             onClick={() => {
                               setEditingCommentId(c.id);
                               setEditingContent(c.content);
                             }}
+                            className="text-slate-600 hover:underline"
                           >
                             Edit
                           </button>
                           <button
                             onClick={() => handleDeleteComment(c.id)}
-                            style={{ color: "red" }}
+                            className="text-red-600 hover:underline"
                           >
                             Delete
                           </button>
@@ -836,14 +907,19 @@ export default function IssueModal({
               ))}
             </div>
 
-            <form onSubmit={handleAddComment} style={{ display: "flex", gap: 8 }}>
+            <form onSubmit={handleAddComment} className="flex gap-2">
               <input
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
                 placeholder="Write a comment..."
-                style={{ flex: 1, padding: 6 }}
+                className="flex-1 rounded border border-slate-300 px-3 py-1.5 text-sm"
               />
-              <button type="submit">Post</button>
+              <button
+                type="submit"
+                className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+              >
+                Post
+              </button>
             </form>
           </>
         )}
@@ -855,7 +931,7 @@ export default function IssueModal({
 
 ---
 
-### File 7: `apps/frontend/src/pages/AuthPage.tsx`
+### File 11: `apps/frontend/src/pages/AuthPage.tsx`
 
 **Why:** Handles both `/signin` and `/signup`, validates input, displays server errors, and redirects to `/orgs` on success.
 
@@ -897,36 +973,44 @@ export default function AuthPage({ mode }: AuthPageProps) {
   };
 
   return (
-    <div style={{ maxWidth: 380, margin: "80px auto", padding: 20, border: "1px solid #ddd" }}>
-      <h2 style={{ marginTop: 0 }}>
+    <div className="mx-auto mt-20 max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+      <h2 className="mb-4 text-xl font-bold">
         {mode === "signin" ? "Sign In to FlowBoard" : "Create FlowBoard Account"}
       </h2>
 
-      {error && <p style={{ color: "red", fontSize: 13 }}>{error}</p>}
+      {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 
-      <form onSubmit={handleSubmit} style={{ display: "grid", gap: 12 }}>
-        <label>
-          Email
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className="mb-1 block text-sm font-medium">Email</label>
           <input
             type="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            style={{ width: "100%", padding: 8, boxSizing: "border-box", marginTop: 4 }}
+            className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
           />
-        </label>
-        <label>
-          Password {mode === "signup" && "(min 6 chars)"}
+        </div>
+
+        <div>
+          <label className="mb-1 block text-sm font-medium">
+            Password {mode === "signup" && "(min 6 chars)"}
+          </label>
           <input
             type="password"
             required
             minLength={6}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            style={{ width: "100%", padding: 8, boxSizing: "border-box", marginTop: 4 }}
+            className="w-full rounded border border-slate-300 px-3 py-2 text-sm"
           />
-        </label>
-        <button type="submit" disabled={submitting} style={{ padding: 10 }}>
+        </div>
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full rounded bg-slate-900 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+        >
           {submitting
             ? "Please wait..."
             : mode === "signin"
@@ -935,14 +1019,20 @@ export default function AuthPage({ mode }: AuthPageProps) {
         </button>
       </form>
 
-      <p style={{ marginTop: 16, fontSize: 14 }}>
+      <p className="mt-4 text-sm text-slate-600">
         {mode === "signin" ? (
           <>
-            No account yet? <Link to="/signup">Sign up</Link>
+            No account yet?{" "}
+            <Link to="/signup" className="font-medium text-slate-900 underline">
+              Sign up
+            </Link>
           </>
         ) : (
           <>
-            Already have an account? <Link to="/signin">Sign in</Link>
+            Already have an account?{" "}
+            <Link to="/signin" className="font-medium text-slate-900 underline">
+              Sign in
+            </Link>
           </>
         )}
       </p>
@@ -953,7 +1043,7 @@ export default function AuthPage({ mode }: AuthPageProps) {
 
 ---
 
-### File 8: `apps/frontend/src/pages/OrganizationsPage.tsx`
+### File 12: `apps/frontend/src/pages/OrganizationsPage.tsx`
 
 **Why:** Covers every organization and membership endpoint (`GET /organizations`, `POST /organization`, `DELETE /organization`, `POST /invite`, `POST /accept`, `DELETE /membership`).
 
@@ -972,14 +1062,9 @@ export default function OrganizationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // Create org form
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-
-  // Accept invite by orgId form
   const [acceptOrgId, setAcceptOrgId] = useState("");
-
-  // Invite email per orgId
   const [inviteEmails, setInviteEmails] = useState<Record<string, string>>({});
 
   const loadOrgs = async () => {
@@ -1007,7 +1092,10 @@ export default function OrganizationsPage() {
     try {
       await apiFetch("/organization", {
         method: "POST",
-        body: JSON.stringify({ name: name.trim(), description: description.trim() || undefined }),
+        body: JSON.stringify({
+          name: name.trim(),
+          description: description.trim() || undefined,
+        }),
       });
       setName("");
       setDescription("");
@@ -1082,80 +1170,118 @@ export default function OrganizationsPage() {
   };
 
   return (
-    <div>
+    <div className="min-h-screen">
       <Navbar />
-      <main style={{ maxWidth: 850, margin: "24px auto", padding: "0 16px" }}>
-        <h2>Your Organizations</h2>
+      <main className="mx-auto max-w-4xl px-4 py-6">
+        <h2 className="mb-4 text-xl font-bold">Your Organizations</h2>
 
-        {error && <p style={{ color: "red" }}>{error}</p>}
-        {statusMsg && <p style={{ color: "green" }}>{statusMsg}</p>}
+        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
+        {statusMsg && <p className="mb-3 text-sm text-emerald-700">{statusMsg}</p>}
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
+        <div className="mb-6 grid gap-4 md:grid-cols-2">
           <form
             onSubmit={handleCreateOrg}
-            style={{ border: "1px solid #ddd", padding: 14, display: "grid", gap: 8 }}
+            className="space-y-2.5 rounded border border-slate-200 bg-white p-4"
           >
-            <h4 style={{ margin: 0 }}>Create Organization</h4>
+            <h4 className="font-semibold">Create Organization</h4>
             <input
               placeholder="Organization name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
+              className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
             />
             <input
               placeholder="Description (optional)"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
             />
-            <button type="submit">Create</button>
+            <button
+              type="submit"
+              className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+            >
+              Create
+            </button>
           </form>
 
           <form
             onSubmit={handleAcceptInvite}
-            style={{ border: "1px solid #ddd", padding: 14, display: "grid", gap: 8, alignContent: "start" }}
+            className="space-y-2.5 rounded border border-slate-200 bg-white p-4"
           >
-            <h4 style={{ margin: 0 }}>Join Organization by ID</h4>
+            <h4 className="font-semibold">Join Organization by ID</h4>
             <input
               placeholder="Organization ID"
               value={acceptOrgId}
               onChange={(e) => setAcceptOrgId(e.target.value)}
               required
+              className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
             />
-            <button type="submit">Accept / Join</button>
+            <button
+              type="submit"
+              className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+            >
+              Accept / Join
+            </button>
           </form>
         </div>
 
         {loading ? (
-          <p>Loading organizations...</p>
+          <p className="text-sm text-slate-500">Loading organizations...</p>
         ) : orgs.length === 0 ? (
-          <p>No organizations yet. Create one above!</p>
+          <p className="text-sm text-slate-500">
+            No organizations yet. Create one above!
+          </p>
         ) : (
-          <div style={{ display: "grid", gap: 12 }}>
+          <div className="space-y-3">
             {orgs.map((org) => (
-              <div key={org.id} style={{ border: "1px solid #ccc", padding: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div
+                key={org.id}
+                className="rounded border border-slate-200 bg-white p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <Link to={`/orgs/${org.id}/boards`} style={{ fontSize: 18, fontWeight: 600 }}>
-                      {org.name}
-                    </Link>{" "}
-                    <span style={{ fontSize: 12, color: "#666" }}>({org.role})</span>
-                    <div style={{ fontSize: 12, color: "#666" }}>
-                      ID: <code>{org.id}</code> | Boards: {org._count?.boards ?? 0} | Members:{" "}
-                      {org._count?.memberships ?? 0}
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/orgs/${org.id}/boards`}
+                        className="text-lg font-semibold text-slate-900 hover:underline"
+                      >
+                        {org.name}
+                      </Link>
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        {org.role}
+                      </span>
                     </div>
-                    {org.description && <p style={{ margin: "6px 0 0" }}>{org.description}</p>}
+                    <div className="mt-1 text-xs text-slate-500">
+                      ID: <code>{org.id}</code> | Boards: {org._count?.boards ?? 0} |
+                      Members: {org._count?.memberships ?? 0}
+                    </div>
+                    {org.description && (
+                      <p className="mt-2 text-sm text-slate-700">{org.description}</p>
+                    )}
                   </div>
 
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <Link to={`/orgs/${org.id}/boards`}>
-                      <button>Open Boards</button>
+                  <div className="flex gap-2">
+                    <Link
+                      to={`/orgs/${org.id}/boards`}
+                      className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
+                    >
+                      Open Boards
                     </Link>
                     {org.role === "OWNER" ? (
-                      <button onClick={() => handleDeleteOrg(org.id)} style={{ color: "red" }}>
+                      <button
+                        onClick={() => handleDeleteOrg(org.id)}
+                        className="rounded border border-red-300 px-3 py-1 text-sm text-red-600 hover:bg-red-50"
+                      >
                         Delete Org
                       </button>
                     ) : (
-                      <button onClick={() => handleLeaveOrg(org.id)}>Leave</button>
+                      <button
+                        onClick={() => handleLeaveOrg(org.id)}
+                        className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
+                      >
+                        Leave
+                      </button>
                     )}
                   </div>
                 </div>
@@ -1163,18 +1289,26 @@ export default function OrganizationsPage() {
                 {(org.role === "OWNER" || org.role === "ADMIN") && (
                   <form
                     onSubmit={(e) => handleInvite(e, org.id)}
-                    style={{ marginTop: 10, display: "flex", gap: 8 }}
+                    className="mt-3 flex gap-2 border-t border-slate-100 pt-3"
                   >
                     <input
                       type="email"
                       placeholder="Invite user by email..."
                       value={inviteEmails[org.id] || ""}
                       onChange={(e) =>
-                        setInviteEmails((prev) => ({ ...prev, [org.id]: e.target.value }))
+                        setInviteEmails((prev) => ({
+                          ...prev,
+                          [org.id]: e.target.value,
+                        }))
                       }
-                      style={{ flex: 1, padding: 4 }}
+                      className="flex-1 rounded border border-slate-300 px-3 py-1 text-sm"
                     />
-                    <button type="submit">Invite</button>
+                    <button
+                      type="submit"
+                      className="rounded bg-slate-900 px-3 py-1 text-sm text-white hover:bg-slate-800"
+                    >
+                      Invite
+                    </button>
                   </form>
                 )}
               </div>
@@ -1189,7 +1323,7 @@ export default function OrganizationsPage() {
 
 ---
 
-### File 9: `apps/frontend/src/pages/BoardsPage.tsx`
+### File 13: `apps/frontend/src/pages/BoardsPage.tsx`
 
 **Why:** Lists boards in an organization (`GET /boards?orgId=...`) and handles creating (`POST /board`), renaming (`PUT /board`), and deleting (`DELETE /board`).
 
@@ -1274,81 +1408,101 @@ export default function BoardsPage() {
   };
 
   return (
-    <div>
+    <div className="min-h-screen">
       <Navbar />
-      <main style={{ maxWidth: 850, margin: "24px auto", padding: "0 16px" }}>
-        <div style={{ marginBottom: 12 }}>
-          <Link to="/orgs">← Back to Organizations</Link>
+      <main className="mx-auto max-w-4xl px-4 py-6">
+        <div className="mb-3">
+          <Link to="/orgs" className="text-sm text-slate-600 hover:underline">
+            ← Back to Organizations
+          </Link>
         </div>
 
-        <h2>Boards</h2>
-        {error && <p style={{ color: "red" }}>{error}</p>}
+        <h2 className="mb-4 text-xl font-bold">Boards</h2>
+        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 
-        <form onSubmit={handleCreateBoard} style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+        <form onSubmit={handleCreateBoard} className="mb-5 flex gap-2">
           <input
             placeholder="New board title..."
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
-            style={{ flex: 1, padding: 8 }}
+            className="flex-1 rounded border border-slate-300 bg-white px-3 py-2 text-sm"
           />
-          <button type="submit">Create Board</button>
+          <button
+            type="submit"
+            className="rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Create Board
+          </button>
         </form>
 
         {loading ? (
-          <p>Loading boards...</p>
+          <p className="text-sm text-slate-500">Loading boards...</p>
         ) : boards.length === 0 ? (
-          <p>No boards yet. Create your first board above!</p>
+          <p className="text-sm text-slate-500">
+            No boards yet. Create your first board above!
+          </p>
         ) : (
-          <div style={{ display: "grid", gap: 10 }}>
+          <div className="space-y-3">
             {boards.map((board) => (
               <div
                 key={board.id}
-                style={{
-                  border: "1px solid #ccc",
-                  padding: 14,
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                }}
+                className="flex items-center justify-between gap-3 rounded border border-slate-200 bg-white p-4"
               >
                 {editingBoardId === board.id ? (
-                  <div style={{ display: "flex", gap: 8, flex: 1, marginRight: 12 }}>
+                  <div className="flex flex-1 gap-2">
                     <input
                       value={editingTitle}
                       onChange={(e) => setEditingTitle(e.target.value)}
-                      style={{ flex: 1, padding: 4 }}
+                      className="flex-1 rounded border border-slate-300 px-2 py-1 text-sm"
                     />
-                    <button onClick={() => handleRenameBoard(board.id)}>Save</button>
-                    <button onClick={() => setEditingBoardId(null)}>Cancel</button>
+                    <button
+                      onClick={() => handleRenameBoard(board.id)}
+                      className="rounded bg-slate-900 px-3 py-1 text-sm text-white"
+                    >
+                      Save
+                    </button>
+                    <button
+                      onClick={() => setEditingBoardId(null)}
+                      className="rounded border border-slate-300 px-3 py-1 text-sm"
+                    >
+                      Cancel
+                    </button>
                   </div>
                 ) : (
                   <div>
                     <Link
                       to={`/orgs/${orgId}/boards/${board.id}`}
-                      style={{ fontSize: 18, fontWeight: 600 }}
+                      className="text-lg font-semibold text-slate-900 hover:underline"
                     >
                       {board.title}
                     </Link>
-                    <div style={{ fontSize: 12, color: "#666" }}>
+                    <div className="text-xs text-slate-500">
                       Columns: {board.sections?.length ?? 0}
                     </div>
                   </div>
                 )}
 
-                <div style={{ display: "flex", gap: 8 }}>
-                  <Link to={`/orgs/${orgId}/boards/${board.id}`}>
-                    <button>Open</button>
+                <div className="flex gap-2">
+                  <Link
+                    to={`/orgs/${orgId}/boards/${board.id}`}
+                    className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
+                  >
+                    Open
                   </Link>
                   <button
                     onClick={() => {
                       setEditingBoardId(board.id);
                       setEditingTitle(board.title);
                     }}
+                    className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
                   >
                     Rename
                   </button>
-                  <button onClick={() => handleDeleteBoard(board.id)} style={{ color: "red" }}>
+                  <button
+                    onClick={() => handleDeleteBoard(board.id)}
+                    className="rounded border border-red-300 px-3 py-1 text-sm text-red-600 hover:bg-red-50"
+                  >
                     Delete
                   </button>
                 </div>
@@ -1364,9 +1518,9 @@ export default function BoardsPage() {
 
 ---
 
-### File 10: `apps/frontend/src/pages/BoardPage.tsx`
+### File 14: `apps/frontend/src/pages/BoardPage.tsx`
 
-**Why:** The core Kanban workspace. Loads the board, renders sections and issues, supports native HTML5 drag-and-drop across columns (`PUT /issue/move`), section/issue CRUD, opens `IssueModal`, and syncs every action live with peers via `useBoardSocket`.
+**Why:** The core Kanban workspace. Loads the board, renders sections and issues with Tailwind classes, supports native HTML5 drag-and-drop across columns (`PUT /issue/move`), section/issue CRUD, opens `IssueModal`, and syncs every action live with peers via `useBoardSocket`.
 
 ```typescript
 import React, { useCallback, useEffect, useState } from "react";
@@ -1387,13 +1541,11 @@ export default function BoardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Form states
   const [newSectionTitle, setNewSectionTitle] = useState("");
   const [newIssueTitles, setNewIssueTitles] = useState<Record<string, string>>({});
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [editingSectionTitle, setEditingSectionTitle] = useState("");
 
-  // Drag & Modal states
   const [draggedIssue, setDraggedIssue] = useState<{
     issueId: string;
     fromSectionId: string;
@@ -1405,7 +1557,6 @@ export default function BoardPage() {
     seq: number;
   } | null>(null);
 
-  // State helpers shared by local mutations and incoming WebSocket events
   const applyIssueMoved = useCallback(
     (fromSectionId: string, toSectionId: string, movedIssue: Issue) => {
       setSections((prev) =>
@@ -1641,81 +1792,78 @@ export default function BoardPage() {
   };
 
   return (
-    <div>
+    <div className="min-h-screen">
       <Navbar />
-      <main style={{ padding: 16 }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 16,
-            flexWrap: "wrap",
-            gap: 12,
-          }}
-        >
+      <main className="p-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <Link to={`/orgs/${orgId}/boards`} style={{ fontSize: 13 }}>
+            <Link
+              to={`/orgs/${orgId}/boards`}
+              className="text-xs text-slate-600 hover:underline"
+            >
               ← Back to Boards
             </Link>
-            <h2 style={{ margin: "4px 0 0" }}>{board?.title || "Board"}</h2>
+            <h2 className="text-xl font-bold">{board?.title || "Board"}</h2>
           </div>
 
-          <div style={{ fontSize: 13 }}>
-            WS: <strong>{status.toUpperCase()}</strong> | Online Users:{" "}
-            <strong>{onlineUsers.length}</strong>{" "}
+          <div className="text-xs text-slate-600">
+            WS:{" "}
+            <strong
+              className={
+                status === "connected" ? "text-emerald-700" : "text-amber-700"
+              }
+            >
+              {status.toUpperCase()}
+            </strong>{" "}
+            | Online Users: <strong>{onlineUsers.length}</strong>{" "}
             {onlineUsers.length > 0 && `(${onlineUsers.join(", ")})`}
           </div>
         </div>
 
         {(error || wsError) && (
-          <p style={{ color: "red", fontSize: 13 }}>{error || wsError}</p>
+          <p className="mb-3 text-sm text-red-600">{error || wsError}</p>
         )}
 
-        <form onSubmit={handleAddSection} style={{ display: "flex", gap: 8, marginBottom: 16 }}>
+        <form onSubmit={handleAddSection} className="mb-4 flex gap-2">
           <input
             placeholder="New column title..."
             value={newSectionTitle}
             onChange={(e) => setNewSectionTitle(e.target.value)}
-            style={{ padding: 6 }}
+            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
           />
-          <button type="submit">Add Column</button>
+          <button
+            type="submit"
+            className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+          >
+            Add Column
+          </button>
         </form>
 
         {loading ? (
-          <p>Loading board...</p>
+          <p className="text-sm text-slate-500">Loading board...</p>
         ) : (
-          <div style={{ display: "flex", gap: 16, alignItems: "flex-start", overflowX: "auto" }}>
+          <div className="flex items-start gap-4 overflow-x-auto pb-4">
             {sections.map((section) => (
               <div
                 key={section.id}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => void handleDropOnSection(section.id)}
-                style={{
-                  minWidth: 270,
-                  width: 270,
-                  background: "#f4f5f7",
-                  border: "1px solid #ddd",
-                  borderRadius: 6,
-                  padding: 10,
-                }}
+                className="w-72 shrink-0 rounded-md border border-slate-200 bg-slate-100 p-3"
               >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: 10,
-                  }}
-                >
+                <div className="mb-3 flex items-center justify-between gap-2">
                   {editingSectionId === section.id ? (
-                    <div style={{ display: "flex", gap: 4, flex: 1 }}>
+                    <div className="flex flex-1 gap-1">
                       <input
                         value={editingSectionTitle}
                         onChange={(e) => setEditingSectionTitle(e.target.value)}
-                        style={{ width: "100%" }}
+                        className="w-full rounded border border-slate-300 bg-white px-2 py-0.5 text-sm"
                       />
-                      <button onClick={() => handleRenameSection(section.id)}>Ok</button>
+                      <button
+                        onClick={() => handleRenameSection(section.id)}
+                        className="rounded bg-slate-900 px-2 py-0.5 text-xs text-white"
+                      >
+                        Ok
+                      </button>
                     </div>
                   ) : (
                     <strong
@@ -1724,7 +1872,7 @@ export default function BoardPage() {
                         setEditingSectionTitle(section.title);
                       }}
                       title="Double-click to rename"
-                      style={{ cursor: "pointer" }}
+                      className="cursor-pointer text-sm font-semibold"
                     >
                       {section.title} ({section.issues.length})
                     </strong>
@@ -1732,13 +1880,13 @@ export default function BoardPage() {
 
                   <button
                     onClick={() => handleDeleteSection(section.id)}
-                    style={{ color: "red", fontSize: 12 }}
+                    className="px-1 text-sm text-red-600 hover:bg-red-50"
                   >
                     ×
                   </button>
                 </div>
 
-                <div style={{ display: "grid", gap: 8, marginBottom: 10 }}>
+                <div className="mb-3 space-y-2">
                   {section.issues.map((issue) => (
                     <div
                       key={issue.id}
@@ -1747,17 +1895,11 @@ export default function BoardPage() {
                         setDraggedIssue({ issueId: issue.id, fromSectionId: section.id })
                       }
                       onClick={() => setSelectedIssueId(issue.id)}
-                      style={{
-                        background: "#fff",
-                        border: "1px solid #ccc",
-                        borderRadius: 4,
-                        padding: 10,
-                        cursor: "grab",
-                      }}
+                      className="cursor-grab rounded border border-slate-300 bg-white p-2.5 shadow-2xs hover:border-slate-400"
                     >
-                      <div style={{ fontWeight: 500 }}>{issue.title}</div>
+                      <div className="text-sm font-medium">{issue.title}</div>
                       {issue.description && (
-                        <div style={{ fontSize: 12, color: "#666", marginTop: 4 }}>
+                        <div className="mt-1 text-xs text-slate-500">
                           {issue.description}
                         </div>
                       )}
@@ -1767,7 +1909,7 @@ export default function BoardPage() {
 
                 <form
                   onSubmit={(e) => handleAddIssue(e, section.id)}
-                  style={{ display: "flex", gap: 4 }}
+                  className="flex gap-1.5"
                 >
                   <input
                     placeholder="Add issue..."
@@ -1778,9 +1920,14 @@ export default function BoardPage() {
                         [section.id]: e.target.value,
                       }))
                     }
-                    style={{ flex: 1, padding: 5 }}
+                    className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-sm"
                   />
-                  <button type="submit">+</button>
+                  <button
+                    type="submit"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-sm font-semibold hover:bg-slate-50"
+                  >
+                    +
+                  </button>
                 </form>
               </div>
             ))}
@@ -1821,7 +1968,7 @@ export default function BoardPage() {
 
 ---
 
-### File 11: `apps/frontend/src/App.tsx`
+### File 15: `apps/frontend/src/App.tsx`
 
 **Why:** Replaces the temporary WebSocket tester with the real route table and auth guards (`ProtectedRoute` / `PublicOnlyRoute`).
 
@@ -1901,9 +2048,9 @@ export default function App() {
 
 ---
 
-### File 12: `apps/frontend/src/main.tsx`
+### File 16: `apps/frontend/src/main.tsx`
 
-**Why:** Wraps `<App />` in `<BrowserRouter>` and `<AuthProvider>` at the root.
+**Why:** Imports `./index.css` (Tailwind) and wraps `<App />` in `<BrowserRouter>` and `<AuthProvider>`.
 
 ```typescript
 import React from "react";
@@ -1911,6 +2058,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import App from "./App";
+import "./index.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -1922,5 +2070,3 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   </React.StrictMode>
 );
 ```
-
-*(Note: Also remove the dark inline background style from `apps/frontend/index.html` `<body>` if you want a plain white background while building out the basic UI!)*
