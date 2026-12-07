@@ -27,6 +27,7 @@ model User {
   password    String
   memberships Membership[]
   comments    Comment[]
+  refreshTokens RefreshToken[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 }
@@ -110,5 +111,17 @@ model Comment {
   updatedAt DateTime @updatedAt
 
   @@index([issueId])
+  @@index([userId])
+}
+
+model RefreshToken {
+  id    String      @id @default(cuid())
+  tokenHash String    @unique
+  userId   String 
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
   @@index([userId])
 }
