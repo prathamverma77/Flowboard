@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://locahost:3001";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3001";
 
 export const TOKEN_STORAGE_KEY = "flowboard_token"
 export const USER_STORAGE_KEY = "flowboard_user";

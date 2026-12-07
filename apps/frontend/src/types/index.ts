@@ -1,5 +1,5 @@
 export type Role = "OWNER" | "ADMIN" | "MEMBER";
-export type Priority = "LOW" | " MEDIUM" | "HIGH"| "URGENT";
+export type Priority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 
 export interface User{
     id: string;

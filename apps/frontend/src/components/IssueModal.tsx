@@ -1,105 +1,102 @@
-import React, {useEffect, useRef, useState} from "react";
+import React, { useEffect, useState } from "react";
 import { apiFetch } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import type { BoardMutationEventType, Comment, Issue, Section } from "../types";
 
-
 interface IssueModalProps {
-    issueId: string;
-    sections: Section[];
-    incomingCommentEvent: {type: string; data: any; seq: number} | null;
-    onClose: () => void;
-    onIssueUpdated: (updated: Issue) => void;
-    onIssueMoved: (fromsectionId: string, toSectionId: string, moved: Issue) => void;
-    onIssueDeleted: (issueId: string) => void;
-    emitBoardEvent: (type: BoardMutationEventType, data: unknown) => void;
+  issueId: string;
+  sections: Section[];
+  incomingCommentEvent: { type: string; data: any; seq: number } | null;
+  onClose: () => void;
+  onIssueUpdated: (updated: Issue) => void;
+  onIssueMoved: (fromSectionId: string, toSectionId: string, moved: Issue) => void;
+  onIssueDeleted: (issueId: string) => void;
+  emitBoardEvent: (type: BoardMutationEventType, data: unknown) => void;
 }
 
-export default function IssueModal ({
-    issueId,
-    sections,
-    incomingCommentEvent,
-    onClose,
-    onIssueUpdated,
-    onIssueMoved,
-    onIssueDeleted,
-    emitBoardEvent,
+export default function IssueModal({
+  issueId,
+  sections,
+  incomingCommentEvent,
+  onClose,
+  onIssueUpdated,
+  onIssueMoved,
+  onIssueDeleted,
+  emitBoardEvent,
 }: IssueModalProps) {
-    const {user} = useAuth();
-    const [issue, setIssue] = useState<Issue | null>(null);
-    const [title, setTitle] = useState("");
-    const [description, setDescription] = useState("");
-    const [comments, setComments] = useState<Comment[]>([]);
-    const [newComment, setNewComment] = useState("");
-    const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-    const [editingContent, setEditingContent] = useState("");
-    const [error, setError] = useState<string | null>(null);
-    const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const [issue, setIssue] = useState<Issue | null>(null);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [newComment, setNewComment] = useState("");
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
-
-    useEffect(() => {
-        let active = true;
-        setLoading(true);
-        apiFetch<{issue: Issue}>(`/issue/${issueId}`)
-            .then((res) =>{
-                if(!active) return;
-                setIssue(res.issue);
-                setTitle(res.issue.title);
-                setDescription(res.issue.description || "");
-                setComments(res.issue.comments || []);
-            })
-            .catch((err) => {
-                if(active) setError(err.message);
-            })
-            .finally(() => {
-                if(active) setLoading(false);
-            });
-        return () => {
-            active = false;
-        };
-    }, [issueId]);
-
-    //Apply the real time comment events arriving from peers
-    useEffect(() => {
-        if(!incomingCommentEvent) return;
-        const {type, data} = incomingCommentEvent;
-        if(data?.issueId !== issueId) return;
-
-        if(type === "comment:created" && data.comment){
-            setComments((prev) => 
-                prev.some((c) => c.id === data.comment.id) ? prev : [...prev, data.comment]
-            );
-        } else if(type === "comment:updated" && data.comment) {
-            setComments((prev) =>
-                prev.map((c) => (c.id === data.comment.id ? data.comment : c))
-            );
-        } else if(type === "comment:deleted" && data.commentId) {
-            setComments((prev) => prev.filter((c) => c.id !== data.commentId));
-        }
-    }, [incomingCommentEvent, issueId]);
-
-    const handleSaveIssue = async(e: React.FormEvent) =>{
-        e.preventDefault();
-        if(!issue || !title.trim()) return;
-        setError(null);
-        try {
-            const res = await apiFetch<{issue: Issue}>("/issue", {
-                method: "PUT",
-                body: JSON.stringify({
-                    issueId: issue.id,
-                    title: title.trim(),
-                    description,
-                }),
-            });
-            setIssue(res.issue);
-            onIssueUpdated(res.issue);
-            emitBoardEvent("issue:updated", res.issue);
-        } catch(err: any) {
-            setError(err.message);
-        }
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    apiFetch<{ issue: Issue }>(`/issue/${issueId}`)
+      .then((res) => {
+        if (!active) return;
+        setIssue(res.issue);
+        setTitle(res.issue.title);
+        setDescription(res.issue.description || "");
+        setComments(res.issue.comments || []);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
     };
+  }, [issueId]);
 
-    const handleMoveSection = async (toSectionId: string) => {
+  useEffect(() => {
+    if (!incomingCommentEvent) return;
+    const { type, data } = incomingCommentEvent;
+    if (data?.issueId !== issueId) return;
+
+    if (type === "comment:created" && data.comment) {
+      setComments((prev) =>
+        prev.some((c) => c.id === data.comment.id) ? prev : [...prev, data.comment]
+      );
+    } else if (type === "comment:updated" && data.comment) {
+      setComments((prev) =>
+        prev.map((c) => (c.id === data.comment.id ? data.comment : c))
+      );
+    } else if (type === "comment:deleted" && data.commentId) {
+      setComments((prev) => prev.filter((c) => c.id !== data.commentId));
+    }
+  }, [incomingCommentEvent, issueId]);
+
+  const handleSaveIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!issue || !title.trim()) return;
+    setError(null);
+    try {
+      const res = await apiFetch<{ issue: Issue }>("/issue", {
+        method: "PUT",
+        body: JSON.stringify({
+          issueId: issue.id,
+          title: title.trim(),
+          description,
+        }),
+      });
+      setIssue(res.issue);
+      onIssueUpdated(res.issue);
+      emitBoardEvent("issue:updated", res.issue);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleMoveSection = async (toSectionId: string) => {
     if (!issue || toSectionId === issue.sectionId) return;
     const fromSectionId = issue.sectionId;
     try {
@@ -177,7 +174,7 @@ export default function IssueModal ({
     }
   };
 
-    return (
+  return (
     <div
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"

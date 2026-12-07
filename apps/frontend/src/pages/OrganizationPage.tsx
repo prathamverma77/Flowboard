@@ -59,7 +59,7 @@ export default function OrganizationPage() {
     const handleDeleteOrg = async(orgId: string) => {
         setError(null);
         try {
-            await apiFetch("organization",  {
+            await apiFetch("/organization", {
                 method: "DELETE",
                 body: JSON.stringify({orgId}),
             });
