@@ -1,0 +1,117 @@
+import { z } from "zod";
+
+export function parseInput<T>(schema: z.ZodType<T>, data: unknown): T {
+  return schema.parse(data);
+}
+
+// Auth
+export const signupSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+  password: z.string().min(6, "Password must be at least 6 characters"),
+  name: z.string().trim().min(1).max(80).optional(),
+});
+
+export const signinSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+  password: z.string().min(1, "Password is required"),
+});
+
+// Organizations
+export const createOrgSchema = z.object({
+  name: z.string().trim().min(1, "Organization name is required").max(80),
+  description: z.string().trim().max(300).optional(),
+});
+
+export const orgIdBodySchema = z.object({
+  orgId: z.string().min(1, "orgId is required"),
+});
+
+export const inviteSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+  orgId: z.string().min(1, "orgId is required"),
+});
+
+export const deleteMembershipSchema = z.object({
+  userId: z.string().min(1, "userId is required"),
+  orgId: z.string().min(1, "orgId is required"),
+});
+
+// Boards
+export const createBoardSchema = z.object({
+  title: z.string().trim().min(1, "Board title is required").max(100),
+  orgId: z.string().min(1, "orgId is required"),
+});
+
+export const getBoardsQuerySchema = z.object({
+  orgId: z.string().min(1, "orgId query parameter is required"),
+});
+
+export const updateBoardSchema = z.object({
+  boardId: z.string().min(1, "boardId is required"),
+  title: z.string().trim().min(1, "title is required").max(100),
+});
+
+export const boardIdBodySchema = z.object({
+  boardId: z.string().min(1, "boardId is required"),
+});
+
+// Sections
+export const createSectionSchema = z.object({
+  title: z.string().trim().min(1, "Section title is required").max(80),
+  boardId: z.string().min(1, "boardId is required"),
+});
+
+export const getSectionsQuerySchema = z.object({
+  boardId: z.string().min(1, "boardId query parameter is required"),
+});
+
+export const updateSectionSchema = z.object({
+  sectionId: z.string().min(1, "sectionId is required"),
+  title: z.string().trim().min(1, "title is required").max(80),
+});
+
+export const sectionIdBodySchema = z.object({
+  sectionId: z.string().min(1, "sectionId is required"),
+});
+
+// Issues
+export const createIssueSchema = z.object({
+  title: z.string().trim().min(1, "Issue title is required").max(200),
+  description: z.string().trim().max(5000).optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  boardId: z.string().min(1, "boardId is required"),
+  sectionId: z.string().min(1, "sectionId is required"),
+});
+
+export const getIssuesQuerySchema = z.object({
+  boardId: z.string().min(1).optional(),
+  sectionId: z.string().min(1).optional(),
+});
+
+export const updateIssueSchema = z.object({
+  issueId: z.string().min(1, "issueId is required"),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(5000).nullable().optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+});
+
+export const moveIssueSchema = z.object({
+  issueId: z.string().min(1, "issueId is required"),
+  toSectionId: z.string().min(1, "toSectionId is required"),
+  position: z.number().int().optional(),
+});
+
+// Comments
+export const getCommentsQuerySchema = z.object({
+  issueId: z.string().min(1, "issueId query parameter is required"),
+});
+
+export const createCommentSchema = z.object({
+  issueId: z.string().min(1, "issueId is required"),
+  content: z.string().trim().min(1, "Comment content is required").max(2000),
+});
+
+export const updateCommentSchema = z.object({
+  commentId: z.string().min(1, "commentId is required"),
+  content: z.string().trim().min(1, "Comment content is required").max(2000),
+});
