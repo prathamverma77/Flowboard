@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express";  
 import jwt from "jsonwebtoken";
+import { env } from "../config/env";
 
 const JWT_SECRET = process.env.JWT_SECRET || "flowboard_jwt_secret_dev_123";
 
@@ -26,7 +27,7 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
 
     try {
         // 2. Verify signature and expiration
-        const decoded = jwt.verify(token, JWT_SECRET) as { userId: string };
+        const decoded = jwt.verify(token, env.JWT_SECRET) as { userId: string };
 
         // 3. Attach userId so downstream route handlers know who the user is 
         req.userId = decoded.userId;
