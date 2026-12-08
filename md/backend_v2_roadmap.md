@@ -11,7 +11,7 @@
 flowchart LR
     Client["Frontend Client"] -->|"HTTPS + JWT + Cookies"| API["REST API :3001 (Helmet, CORS, Rate Limit, Zod, RBAC)"]
     API -->|"Prisma ORM"| DB[("Neon PostgreSQL")]
-    API -->|"Transactional Emails"| Mailer["Email Service (Resend / Nodemailer)"]
+    API -->|"Transactional Emails"| Mailer["Email Service (Nodemailer / SMTP)"]
     API -->|"Verified Mutations (Internal Push)"| WS["WebSocket Server :3002"]
     Client <-->|"Authenticated WS (Rich Presence + Live Events)"| WS
     Google["Google Identity"] -->|"ID Token"| API
@@ -52,7 +52,7 @@ flowchart LR
 - **`OtpCode` model:** Stores `email`, hashed 6-digit `codeHash`, `purpose` (`SIGNUP_VERIFY | PASSWORD_RESET`), `expiresAt` (10 minutes), and `attempts` (lock out after 5 wrong tries).
 
 ### 2.2 Transactional Email Service (`mailer`)
-- Integrate **Resend** (recommended for clean API & React/HTML templates) or **Nodemailer** (SMTP).
+- Integrate **Nodemailer** with **SMTP** (e.g., Gmail App Password / Brevo SMTP—no domain verification needed), with console logging fallback in local dev.
 - **3 Core Email Templates:**
   1. **OTP Verification Email:** 6-digit code with clear expiry notice.
   2. **Welcome Email:** Sent once when a user verifies their email OR logs in via Google for the first time.

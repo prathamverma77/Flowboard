@@ -31,7 +31,7 @@
 | :--- | :--- |
 | **Email + OTP Signup** | `POST /signup` creates an unverified user, hashes & stores a 6-digit OTP (`10m` expiry), and emails it—blocking login until `POST /verify-otp` succeeds. |
 | **Welcome Emails** | Automatically sent once when a user verifies their signup OTP **or** signs in with Google for the very first time. |
-| **Dev-Friendly Mailer** | Uses **Resend** in production, and gracefully prints the OTP + email content to the console in local dev if `RESEND_API_KEY` isn't configured yet. |
+| **Dev-Friendly Mailer** | Uses **Nodemailer (SMTP)** (e.g., Gmail App Password / Brevo / Mailtrap), and gracefully prints the OTP + email content to the console in local dev if `SMTP_USER` / `SMTP_PASS` aren't configured yet. |
 | **Google OAuth (`POST /auth/google`)** | Verifies Google ID tokens via `google-auth-library`, links existing email accounts or creates a verified `User` (with optional `password: null`), and issues Access + Refresh tokens. |
 | **Forgot / Reset Password** | Reuses `OtpCode` (`PASSWORD_RESET`), enforces max 5 attempts, updates password hash, and revokes all active `RefreshToken` sessions. |
 | **User Profile (`GET /me`, `PATCH /me`)** | Lets the logged-in user fetch their profile (`name`, `email`, `avatarUrl`, `isVerified`) and update display details. |
@@ -40,19 +40,24 @@
 
 ## 2. Packages & Environment Setup
 
-Install `resend` and `google-auth-library` inside `apps/backend`:
+Install `nodemailer`, `@types/nodemailer`, and `google-auth-library` inside `apps/backend`:
 
 ```bash
 cd apps/backend
-bun add resend google-auth-library
+bun add nodemailer google-auth-library
+bun add -d @types/nodemailer
 ```
 
 Add the Phase 2 environment variables to `apps/backend/.env`:
 
 ```env
-# Email (Leave RESEND_API_KEY empty in local dev to print OTPs to terminal)
-RESEND_API_KEY=
-EMAIL_FROM=FlowBoard <onboarding@resend.dev>
+# Email via SMTP (Leave SMTP_USER/SMTP_PASS empty in local dev to print OTPs to terminal)
+# Example for Gmail: SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_PASS=<16-char Google App Password>
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+EMAIL_FROM=FlowBoard <noreply@flowboard.local>
 
 # Google OAuth (From Google Cloud Console -> OAuth 2.0 Client ID)
 GOOGLE_CLIENT_ID=your_google_client_id.apps.googleusercontent.com
@@ -69,10 +74,10 @@ packages/db/
 apps/backend/
 ├── index.ts                              [EDIT] Ensure Phase 1 middleware is active + mount profileRoutes
 └── src/
-    ├── config/env.ts                     [EDIT] Add RESEND_API_KEY, EMAIL_FROM, GOOGLE_CLIENT_ID
+    ├── config/env.ts                     [EDIT] Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, EMAIL_FROM, GOOGLE_CLIENT_ID
     ├── middleware/rateLimiter.ts         [EDIT] Add strict otpLimiter (5 requests / 15m)
     ├── lib/
-    │   ├── mailer.ts                     [CREATE] Resend email sender + console fallback in dev + HTML templates
+    │   ├── mailer.ts                     [CREATE] Nodemailer SMTP sender + console fallback in dev + HTML templates
     │   └── otp.ts                        [CREATE] 6-digit OTP generator, hashing, attempt limits, expiry check
     ├── schemas/index.ts                  [EDIT] Add OTP, Google OAuth, password reset & profile Zod schemas
     └── routes/
@@ -144,7 +149,7 @@ bun run --cwd packages/db migrate --name add_oauth_and_otp
 
 ### EDIT: `apps/backend/src/config/env.ts`
 
-**Why:** Adds `RESEND_API_KEY`, `EMAIL_FROM`, and `GOOGLE_CLIENT_ID` cleanly to your central config.
+**Why:** Adds SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`) and `GOOGLE_CLIENT_ID` cleanly to your central config.
 
 ```typescript
 function getRequiredSecret(name: string, devFallback: string): string {
@@ -171,9 +176,14 @@ export const env = {
     "flowboard_refresh_secret_dev_123"
   ),
 
-  // Phase 2 additions
-  RESEND_API_KEY: process.env.RESEND_API_KEY || "",
-  EMAIL_FROM: process.env.EMAIL_FROM || "FlowBoard <onboarding@resend.dev>",
+  // Phase 2 additions (SMTP + Google OAuth)
+  SMTP_HOST: process.env.SMTP_HOST || "smtp.gmail.com",
+  SMTP_PORT: Number(process.env.SMTP_PORT) || 587,
+  SMTP_USER: process.env.SMTP_USER || "",
+  SMTP_PASS: process.env.SMTP_PASS || "",
+  EMAIL_FROM:
+    process.env.EMAIL_FROM ||
+    (process.env.SMTP_USER ? `FlowBoard <${process.env.SMTP_USER}>` : "FlowBoard <noreply@flowboard.local>"),
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
 };
 ```
@@ -217,33 +227,45 @@ export const apiLimiter = rateLimit({
 
 ### CREATE: `apps/backend/src/lib/mailer.ts`
 
-**Why:** Wraps Resend email sending in clean functions (`sendOtpEmail`, `sendWelcomeEmail`). In local dev without `RESEND_API_KEY`, it logs the email & OTP directly to the terminal so you can test the entire flow without setting up DNS/API keys first.
+**Why:** Wraps Nodemailer SMTP transport in clean functions (`sendOtpEmail`, `sendWelcomeEmail`). Works directly with Gmail App Passwords (no domain verification required), and in local dev without `SMTP_USER` / `SMTP_PASS`, logs the email & OTP directly to your terminal.
 
 ```typescript
-import { Resend } from "resend";
+import nodemailer from "nodemailer";
 import type { OtpPurpose } from "db";
 import { env } from "../config/env";
 
-const resend = env.RESEND_API_KEY ? new Resend(env.RESEND_API_KEY) : null;
+const hasSmtpConfig = Boolean(env.SMTP_USER && env.SMTP_PASS);
+
+const transporter = hasSmtpConfig
+  ? nodemailer.createTransport({
+      host: env.SMTP_HOST,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_PORT === 465, // true for port 465, false for STARTTLS (587)
+      auth: {
+        user: env.SMTP_USER,
+        pass: env.SMTP_PASS,
+      },
+    })
+  : null;
 
 async function sendEmail(to: string, subject: string, html: string, devNote: string) {
-  if (!resend) {
+  if (!transporter) {
     if (env.IS_PROD) {
-      throw new Error("RESEND_API_KEY is required in production");
+      throw new Error("SMTP_USER and SMTP_PASS are required in production");
     }
     console.log(`\n[DEV MAILER] To: ${to} | Subject: ${subject}\n${devNote}\n`);
     return;
   }
 
-  const { error } = await resend.emails.send({
-    from: env.EMAIL_FROM,
-    to,
-    subject,
-    html,
-  });
-
-  if (error) {
-    console.error("Resend email error:", error);
+  try {
+    await transporter.sendMail({
+      from: env.EMAIL_FROM,
+      to,
+      subject,
+      html,
+    });
+  } catch (err) {
+    console.error("SMTP email error:", err);
     throw new Error("Failed to send email");
   }
 }
@@ -890,7 +912,7 @@ app.listen(env.PORT, () => {
    bunx tsc --noEmit -p packages/db/tsconfig.json
    bunx tsc --noEmit -p apps/backend/tsconfig.json
    ```
-2. **Test Signup + OTP + Welcome Email (Works with empty `RESEND_API_KEY` in dev!):**
+2. **Test Signup + OTP + Welcome Email (Works with empty `SMTP_USER`/`SMTP_PASS` in dev, or real Gmail SMTP!):**
    - `POST /signup` with `{ email, password, name }` ➔ returns `201` `{ needsVerification: true }` and prints the 6-digit OTP in your backend terminal.
    - Try `POST /signin` before verifying ➔ returns `403` `{ needsVerification: true }`.
    - `POST /verify-otp` with `{ email, code }` ➔ logs Welcome Email in terminal and returns `token` + `Set-Cookie`.

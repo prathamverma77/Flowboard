@@ -21,4 +21,13 @@ export const env = {
     "REFRESH_SECRET",
     "flowboard_refresh_secret_dev_123"
   ),
+
+  SMTP_HOST: process.env.SMTP_HOST || "smtp.gmail.com",
+  SMTP_PORT: Number(process.env.SMTP_PORT) || 587,
+  SMTP_USER: process.env.SMTP_USER || "",
+  SMTP_PASS: process.env.SMTP_PASS || "",
+  EMAIL_FROM:
+    process.env.EMAIL_FROM ||
+    (process.env.SMTP_USER ? `FlowBoard <${process.env.SMTP_USER}>` : "FlowBoard <noreply@flowboard.local>"),
+  GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
 };
