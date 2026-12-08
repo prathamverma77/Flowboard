@@ -226,6 +226,48 @@ router.post("/auth/google", authLimiter, async(req, res) => {
     });
 });
 
+// Forgot password route 
+router.post("/forgot-passowrd", otpLimiter, async(req, res) => {
+    const {email} = parseInput(forgotPasswordSchema, req.body);
+
+    const user = await prisma.user.findUnique({where: {email}});
+
+    if(user) {
+        await createAndSendOtp(email, "PASSWORD_RESET");
+    }
+    return res.status(200).json({
+        message: "If and account exists for that email, a reset OTP has been sent",
+    });
+});
+
+// Reset password route
+router.post("/reset-password", authLimiter, async(req, res) =>{
+    const {email, code, newPassword} = parseInput(resetPasswordSchema, req.body);
+
+    const user = await prisma.user.findUnique({where: {email}});
+    if(!user) {
+        throw new AppError (404, "Account not found");
+    }
+
+    await verifyOtpRecord(email, code, "PASSWORD_RESET");
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    await prisma.$transaction([
+        prisma.user.update({
+            where: {id: user.id},
+            data: {password: hashedPassword, isVerified: true},
+        }),
+        //Force re-login on all devices after a passowrd reset
+        prisma.refreshToken.deleteMany({where: {userId: user.id}}),
+    ]);
+
+    clearRefreshCookie(res);
+    return res.status(200).json({
+        message: "Password reset successful. Please sgin in."
+    })
+})
+
 //REFRESH ROUTE - ROTATE REFRESH TOKEN AND ISSUE FRESH SHORT LIVED ACCESS TOKEN
 router.post("/refresh", async(req,res) => {
     const rawToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
