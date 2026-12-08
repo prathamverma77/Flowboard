@@ -7,6 +7,7 @@ import { errorHandler } from "./src/middleware/errorHandler";
 import { apiLimiter } from "./src/middleware/rateLimiter";
 
 import authRoutes from "./src/routes/auth";
+import profileRoutes from "./src/routes/profile";
 import orgRoutes from "./src/routes/organization";
 import boardRoutes from "./src/routes/board";
 import sectionRoutes from "./src/routes/section";
@@ -15,7 +16,6 @@ import commentRoutes from "./src/routes/comments";
 
 const app = express();
 
-// Global security & parsing middleware
 app.use(helmet());
 app.use(
   cors({
@@ -31,8 +31,8 @@ app.get("/health", (_req, res) => {
   res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
-// Routes
 app.use("/", authRoutes);
+app.use("/", profileRoutes);
 app.use("/", orgRoutes);
 app.use("/", boardRoutes);
 app.use("/", sectionRoutes);

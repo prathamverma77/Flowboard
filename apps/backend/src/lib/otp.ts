@@ -1,4 +1,4 @@
-import crypto, { hash } from "node:crypto";
+import crypto from "node:crypto";
 import { prisma, type OtpPurpose } from "db";
 import { AppError } from "../middleware/errorHandler";
 import { sendOtpEmail } from "./mailer";
@@ -12,7 +12,7 @@ export async function createAndSendOtp (
     email: string,
     purpose: OtpPurpose
 ): Promise<void> {
-    const code = crypto.randomInt(100000, 100000).toString();
+    const code = crypto.randomInt(100000, 1000000).toString();
     const codeHash = hashToken(code);
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
@@ -40,9 +40,14 @@ export async function verifyOtpRecord(
         throw new AppError(400, "No active OTP found. Please request a new code.");
     }
 
-    if(record.expiresAt < new Date()) {
-        await prisma.otpCode.delete({where: {id: record.id}});
-        throw new AppError(429, "Too many wrong attempts. Please request a new OTP");
+    if (record.expiresAt < new Date()) {
+        await prisma.otpCode.delete({ where: { id: record.id } });
+        throw new AppError(400, "OTP has expired. Please request a new code.");
+    }
+
+    if (record.attempts >= MAX_OTP_ATTEMPTS) {
+        await prisma.otpCode.delete({ where: { id: record.id } });
+        throw new AppError(429, "Too many wrong attempts. Please request a new OTP.");
     }
 
     const submittedHash = hashToken(code);

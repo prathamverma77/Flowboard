@@ -1,7 +1,6 @@
 import type {Request, Response, NextFunction} from "express";
 import {Prisma} from "db";
 import {ZodError} from "zod";
-import { isForInStatement } from "typescript/unstable/ast";
 
 
 export class AppError extends Error {
@@ -42,12 +41,12 @@ export function errorHandler(
             });
         }
         if(err.code === "P2025") {
-            return res.status(409).json({
+            return res.status(404).json({
                 error: "Record not found"
             });
         }
         if(err.code === "P2003") {
-            return res.status(409).json({
+            return res.status(400).json({
                 error: "Invalid related resource reference"
             });
         }

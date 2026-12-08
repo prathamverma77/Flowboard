@@ -144,6 +144,14 @@ router.post("/signin", authLimiter, async (req, res) => {
             });
         }
 
+        if(!user.isVerified) {
+            return res.status(403).json({
+                error: "Please verify your email before signing in",
+                needsVerification: true,
+                email: user.email,
+            });
+        }
+
         //3 issue of jwt token
         const token = await issueSessionTokens(user.id, res);
 
@@ -227,7 +235,7 @@ router.post("/auth/google", authLimiter, async(req, res) => {
 });
 
 // Forgot password route 
-router.post("/forgot-passowrd", otpLimiter, async(req, res) => {
+router.post("/forgot-password", otpLimiter, async(req, res) => {
     const {email} = parseInput(forgotPasswordSchema, req.body);
 
     const user = await prisma.user.findUnique({where: {email}});
@@ -236,7 +244,7 @@ router.post("/forgot-passowrd", otpLimiter, async(req, res) => {
         await createAndSendOtp(email, "PASSWORD_RESET");
     }
     return res.status(200).json({
-        message: "If and account exists for that email, a reset OTP has been sent",
+        message: "If an account exists for that email, a reset OTP has been sent",
     });
 });
 
@@ -264,7 +272,7 @@ router.post("/reset-password", authLimiter, async(req, res) =>{
 
     clearRefreshCookie(res);
     return res.status(200).json({
-        message: "Password reset successful. Please sgin in."
+        message: "Password reset successful. Please sign in."
     })
 })
 
