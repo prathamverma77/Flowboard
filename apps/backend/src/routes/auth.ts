@@ -1,66 +1,127 @@
 import { Router } from "express";
-import { prisma } from "db";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import { OAuth2Client } from "google-auth-library";
+import { prisma } from "db";
 import { env } from "../config/env";
-import { clearRefreshCookie, hashToken, issueSessionTokens, REFRESH_COOKIE_NAME } from "../lib/tokens";
+import { sendWelcomeEmail } from "../lib/mailer";
+import { createAndSendOtp, verifyOtpRecord } from "../lib/otp";
+import {
+  clearRefreshCookie,
+  hashToken,
+  issueSessionTokens,
+  REFRESH_COOKIE_NAME,
+} from "../lib/tokens";
 import { AppError } from "../middleware/errorHandler";
-import { authLimiter } from "../middleware/rateLimiter";
-import { parseInput, signinSchema, signupSchema } from "../schemas";
-
+import { authLimiter, otpLimiter } from "../middleware/rateLimiter";
+import {
+  forgotPasswordSchema,
+  googleAuthSchema,
+  parseInput,
+  resendOtpSchema,
+  resetPasswordSchema,
+  signinSchema,
+  signupSchema,
+  verifyOtpSchema,
+} from "../schemas";
 
 const router = Router();
-
+const googleClient = new OAuth2Client(env.GOOGLE_CLIENT_ID || undefined);
 
 // SIGNUP ENDPOINT
-router.post("/signup", authLimiter, async (req, res) => {
-    try {
+router.post("/signup", otpLimiter, async (req, res) => {
+    
         const { email, password, name } = parseInput(signupSchema, req.body);
 
         
         // 1. Check if the user already exists
         const existingUser = await prisma.user.findUnique({ where: { email } });
-        if (existingUser) {
-            return res.status(409).json({
-                error: "User with this email already exists"
-            });
+        if (existingUser && existingUser.isVerified) {
+            throw new AppError(409, "User with this email already exists");
         }
 
         // 2. Hash the password
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        // 3. Create user in Neon DB
-        const user = await prisma.user.create({
-            data: {
-                email,
-                password: hashedPassword,
-            },
-            select: {
-                id: true,
-                email: true,
-                createdAt: true,
-            },
-        });
+        //3. If an unverified signup already exists, refrest it password/ name and resend otp 
+        const user = existingUser
+            ? await prisma.user.update({
+                where: {id: existingUser.id},
+                data: {password: hashedPassword, ...(name && {name})},
+                select: {id: true, email: true, name: true},
+            })
+         : await prisma.user.create({
+            data: {email, name, password: hashedPassword, isVerified: false},
+            select:{id: true, email: true, name: true},
+        })
 
-        // 4. Generate JWT token immediately so user is logged in
-        const token = await issueSessionTokens(user.id, res);
+        await createAndSendOtp(user.email, "SIGNUP_VERIFY");
 
         return res.status(201).json({
-            message: "User registered successfully",
-            user,
-            token
+            message: "Verification OTP sent to your email",
+            needsVerification: true,
+            email: user.email,
         });
-    } catch (err) {
-        console.error("Signup error: ", err);
-        return res.status(500).json({ error: "Internal server error" });
-    }
+
+        
+
 });
 
 
 
+// VERIFY OTP - verify signup otp and send ewlcome email, issue session tokens
+router.post("/verify-otp", authLimiter, async(req,res) =>{
+    const {email, code} = parseInput(verifyOtpSchema, req.body);
+
+    const user = await prisma.user.findUnique({where: {email}});
+    if(!user){
+        throw new AppError(404, "Account not found");
+    }
+    if(user.isVerified) {
+        throw new AppError(400, "Email is already verified");
+    }
+
+    await verifyOtpRecord(email, code, "SIGNUP_VERIFY");
+
+    const verifiedUser = await prisma.user.update({
+        where: {id: user.id},
+        data: {isVerified: true},
+        select: {id: true, email: true, name: true, avatarUrl: true},
+    });
+
+    //NON-BLOCKING welcome email so transient email lag doesn't break signup
+    void sendWelcomeEmail(verifiedUser.email, verifiedUser.name).catch((err) => console.error("Welcome email failed:", err));
+
+    const token = await issueSessionTokens(verifiedUser.id, res);
+
+    return res.status(200).json({
+        message: "Email verified successfully",
+        user: verifiedUser,
+        token,
+    });
+});
+
+//RESEND OTP ROUTE
+router.post("/resend-otp", otpLimiter, async(req, res) =>{
+    const {email} = parseInput(resendOtpSchema, req.body);
+
+    const user = await prisma.user.findUnique({where: {email}});
+    if(!user) {
+        throw new AppError(404, "Account not found");
+    }
+    if(user.isVerified) {
+        throw new AppError(400, "Account is already verified");
+    }
+
+    await createAndSendOtp(email, "SIGNUP_VERIFY");
+    return res.status(200).json({
+        message: "New OTP send to your email"
+    });
+});
+
 // SIGNIN ENDPOINT 
 router.post("/signin", authLimiter, async (req, res) => {
-    try {
+
         const {email, password} = parseInput(signinSchema, req.body);
 
 
@@ -69,11 +130,12 @@ router.post("/signin", authLimiter, async (req, res) => {
             where: {email}
         });
         if(!user){
-            return res.status(401).json({
-                error:"Invalid email or password"
-            });
+            throw new AppError(401, "Invalid email or password");
         }
 
+        if(!user.password) {
+            throw new AppError(400, "This account uses Google Sign-In. Continue with Google or reset your password");
+        }
         //2 verify hashed password
         const isPasswordValid = await bcrypt.compare(password, user.password);
         if(!isPasswordValid){
@@ -88,15 +150,81 @@ router.post("/signin", authLimiter, async (req, res) => {
         return res.status(200).json({
             message: "Sign in successful",
             token,
-            user:{id: user.id, email: user.email},
+            user:{id: user.id, email: user.email, name: user.name, avatarUrl: user.avatarUrl},
         });
-    } catch (err) {
-        console.error("Signin error: ", err);
-        return res.status(500).json({error: "Internal server error"});
-    }
 });
 
 
+//POST route for google login
+router.post("/auth/google", authLimiter, async(req, res) => {
+    const {idToken} = parseInput(googleAuthSchema, req.body);
+    
+    if(!env.GOOGLE_CLIENT_ID) {
+        throw new AppError(500, "Google OAuth is not configured on the server");
+    }
+
+    let payload;
+    try {
+        const ticket = await googleClient.verifyIdToken({
+            idToken,
+            audience: env.GOOGLE_CLIENT_ID,
+        });
+        payload = ticket.getPayload();
+    } catch {
+        throw new AppError(401, "Invalid Google token");
+    }
+
+    if(!payload?.email || !payload.email_verified) {
+        throw new AppError(401, "Google account email is not verified");
+    }
+    const email = payload.email;
+    const googleId = payload.sub;
+    const name = payload.name || null;
+    const avatarUrl = payload.picture || null;
+
+    let user = await prisma.user.findUnique({where: {email}});
+    let isNewUser = false;
+
+    if(!user) {
+        isNewUser = true;
+        user = await prisma.user.create({
+            data: {
+                email,
+                googleId, 
+                name,
+                avatarUrl,
+                isVerified: true,
+            },
+        });
+    } else {
+        user = await prisma.user.update({
+            where: {id: user.id},
+            data: {
+                googleId: user.googleId ?? googleId,
+                name: user.name?? name,
+                avatarUrl: user.avatarUrl ?? avatarUrl,
+                isVerified: true,
+            },
+        });
+    }
+
+    if(isNewUser) {
+        void sendWelcomeEmail(user.email, user.name).catch((err)=> console.error("Welcome email failed:", err));
+    }
+
+    const token = await issueSessionTokens(user.id, res);
+
+    return res.status(200).json({
+        message: "Google sign in successful",
+        token,
+        user: {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            avatarUrl: user.avatarUrl,
+        },
+    });
+});
 
 //REFRESH ROUTE - ROTATE REFRESH TOKEN AND ISSUE FRESH SHORT LIVED ACCESS TOKEN
 router.post("/refresh", async(req,res) => {

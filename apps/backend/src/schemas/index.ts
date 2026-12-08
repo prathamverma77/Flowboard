@@ -115,3 +115,32 @@ export const updateCommentSchema = z.object({
   commentId: z.string().min(1, "commentId is required"),
   content: z.string().trim().min(1, "Comment content is required").max(2000),
 });
+
+// Phase 2: OTP, Google OAuth, Password Reset & Profile
+export const verifyOtpSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+  code: z.string().trim().regex(/^\d{6}$/, "OTP must be a 6-digit code"),
+});
+
+export const resendOtpSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+});
+
+export const googleAuthSchema = z.object({
+  idToken: z.string().min(1, "Google idToken is required"),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+});
+
+export const resetPasswordSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+  code: z.string().trim().regex(/^\d{6}$/, "OTP must be a 6-digit code"),
+  newPassword: z.string().min(6, "Password must be at least 6 characters"),
+});
+
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(1, "Name cannot be empty").max(80).optional(),
+  avatarUrl: z.string().url("Valid URL is required").nullable().optional(),
+});
