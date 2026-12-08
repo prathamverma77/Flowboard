@@ -1,29 +1,47 @@
 import express from "express";
 import cors from "cors";
+import helmet from "helmet";
+import cookieParser from "cookie-parser";
+import { env } from "./src/config/env";
+import { errorHandler } from "./src/middleware/errorHandler";
+import { apiLimiter } from "./src/middleware/rateLimiter";
 
-//Import route handlers
 import authRoutes from "./src/routes/auth";
 import orgRoutes from "./src/routes/organization";
 import boardRoutes from "./src/routes/board";
-import sectionroutes from "./src/routes/section";
+import sectionRoutes from "./src/routes/section";
 import issueRoutes from "./src/routes/issue";
 import commentRoutes from "./src/routes/comments";
 
 const app = express();
-const PORT = process.env.PORT || 3001;
 
-//global middleware
-app.use(cors());
-app.use(express.json());
+// Global security & parsing middleware
+app.use(helmet());
+app.use(
+  cors({
+    origin: env.FRONTEND_URL,
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
+app.use(apiLimiter);
 
-//Mount of routes matching with whiteboard
+app.get("/health", (_req, res) => {
+  res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+// Routes
 app.use("/", authRoutes);
 app.use("/", orgRoutes);
 app.use("/", boardRoutes);
-app.use("/", sectionroutes);
+app.use("/", sectionRoutes);
 app.use("/", issueRoutes);
 app.use("/", commentRoutes);
 
-app.listen(PORT, () => {
-    console.log(`Flowboard REST API is listening on port ${PORT}`);
+// Global error handler (must be registered last)
+app.use(errorHandler);
+
+app.listen(env.PORT, () => {
+  console.log(`FlowBoard REST API listening on port ${env.PORT}`);
 });
