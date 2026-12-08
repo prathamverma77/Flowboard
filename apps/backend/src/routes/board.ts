@@ -1,45 +1,40 @@
 import { Router } from "express";
 import { prisma } from "db";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
+import {
+    getAuthUserId,
+    requireBoardAccess,
+    requireOrgRole,
+} from "../middleware/authorize";
+import {
+    boardIdBodySchema,
+    createBoardSchema,
+    getBoardsQuerySchema,
+    parseInput,
+    updateBoardSchema,
+} from "../schemas";
 
 const router = Router();
 router.use(authMiddleware);
 
 // POST ROUTE TO CREATE A NEW PROJECT BOARD
-router.post("/board", async(req: AuthRequest, res) => {
-    try {
-    const {title, orgId} = req.body;
-    const userId = req.userId;
-    if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
-    }
-
-    if(!title || !orgId) {
-        return res.status(400).json({
-            error: "title and orgId are required"
-        });
-    }
+router.post("/board", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { title, orgId } = parseInput(createBoardSchema, req.body); // Zod validation
 
     //verify the user that it belongs to the organization
-    const membership = await prisma.membership.findUnique({
-        where: {userId_orgId: {userId, orgId}},
-    });
-    if(!membership) {
-        return res.status(403).json({
-            error: "You are not a member of this organization"
-        });
-    }
+    await requireOrgRole(userId, orgId); // Throws 403 if not a member
 
     //create the board with default sections in one transaction
     const board = await prisma.board.create({
         data: {
-            title, 
+            title,
             orgId,
             sections: {
                 create: [
-                    {title: "To Do"},
-                    {title: "In Progress"},
-                    {title: "Done"},
+                    { title: "To Do" },
+                    { title: "In Progress" },
+                    { title: "Done" },
                 ],
             },
         },
@@ -49,107 +44,70 @@ router.post("/board", async(req: AuthRequest, res) => {
     });
 
     return res.status(201).json({
-        message:"Board created", board
+        message: "Board created",
+        board,
     });
-} catch(err) {
-    return res.status(500).json({
-        error:"Failed to create board"
-    });
-}
 });
 
 
 //GET BOARDS ROUTE
-router.get("/boards", async(req: AuthRequest, res) => {
-    try{
-        const {orgId} = req.query;
-        const userId = req.userId;
-        if (!userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
+router.get("/boards", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { orgId } = parseInput(getBoardsQuerySchema, req.query);
 
-        if(!orgId || typeof orgId !== "string"){
-            return res.status(400).json({
-                error: "orgId query parameter is required"
-            });
-        }
+    //check membership
+    await requireOrgRole(userId, orgId);
 
-        //check membership
-        const membership = await prisma.membership.findUnique({
-            where: {userId_orgId: {userId, orgId}},
-        });
-        if(!membership){
-            return res.status(403).json({
-                error: "Access denied"
-            });
-        }
-
-        const boards = await prisma.board.findMany({
-            where: {orgId},
-            include: {
-                sections: {
-                    orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-                    include: {
-                        issues: {
-                            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-                        }, //it'll return full nested kanban data for instant fronend rendering
-                    },
+    const boards = await prisma.board.findMany({
+        where: { orgId },
+        include: {
+            sections: {
+                orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+                include: {
+                    issues: {
+                        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+                    }, //it'll return full nested kanban data for instant fronend rendering
                 },
             },
-            orderBy: { createdAt: "desc" },
-        });
+        },
+        orderBy: { createdAt: "desc" },
+    });
 
-        return res.status(200).json({boards});
-    } catch(err) {
-        return res.status(500).json({error: "Failed to fetch boards"});
-    }
+    return res.status(200).json({ boards });
 });
 
 
 //UPDATE BOARD ROUTE
 router.put("/board", async (req: AuthRequest, res) => {
-    try {
-        const {boardId, title} = req.body;
-        if(!boardId || !title) {
-            return res.status(400).json({
-                error: "boardId and title are required"
-            });
-        }
-        
-        const updated = await prisma.board.update({
-            where: {id: boardId},
-            data: {title},
-        });
-        return res.status(200).json({
-            message: "Board updated", board: updated
-        });
-    } catch(err) {
-        return res.status(500).json({
-            error: "Failed to update board"
-        });
-    }
+    const userId = getAuthUserId(req);
+    const { boardId, title } = parseInput(updateBoardSchema, req.body);
+
+    // Phase 1: Verify user belongs to this board's org before updating
+    await requireBoardAccess(userId, boardId);
+
+    const updated = await prisma.board.update({
+        where: { id: boardId },
+        data: { title },
+    });
+    return res.status(200).json({
+        message: "Board updated",
+        board: updated,
+    });
 });
 
 
 //DELETE BOARD ROUTE
-router.delete("/board", async(req: AuthRequest, res) => {
-    try {
-        const {boardId} = req.body;
-        if(!boardId){
-            return res.status(400).json({
-                error:"boardId is required"
-            });
-        }
+router.delete("/board", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { boardId } = parseInput(boardIdBodySchema, req.body);
 
-        await prisma.board.delete({where: {id: boardId}});
-        return res.status(200).json({
-            message: "Board deleted successfully"
-        });
-    } catch(err) {
-        return res.status(500).json({
-            error:"Failed to delete board"
-        });
-    }
+    // Phase 1: Restrict board deletion to org OWNER or ADMIN
+    await requireBoardAccess(userId, boardId, ["OWNER", "ADMIN"]);
+
+    await prisma.board.delete({ where: { id: boardId } });
+    return res.status(200).json({
+        message: "Board deleted successfully",
+    });
 });
 
 export default router;

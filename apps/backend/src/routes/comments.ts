@@ -1,24 +1,34 @@
 import { Router, type Response } from "express";
 import { prisma } from "db";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
+import {
+    getAuthUserId,
+    requireCommentAccess,
+    requireIssueAccess,
+} from "../middleware/authorize";
+import { AppError } from "../middleware/errorHandler";
+import {
+    createCommentSchema,
+    getCommentsQuerySchema,
+    parseInput,
+    updateCommentSchema,
+} from "../schemas";
 
 const router = Router();
 router.use(authMiddleware);
 
-async function deleteCommentHandler(commentId: unknown, userId: string, res: Response) {
+async function deleteCommentHandler(userId: string, commentId: unknown, res: Response) {
     if (typeof commentId !== "string" || !commentId) {
-        return res.status(400).json({ error: "Valid commentId is required" });
+        throw new AppError(400, "Valid commentId is required");
     }
 
-    const existing = await prisma.comment.findUnique({
-        where: { id: commentId },
-    });
-    if (!existing) {
-        return res.status(404).json({ error: "Comment not found" });
-    }
+    // Phase 1: Allow delete by comment author OR org OWNER/ADMIN
+    const { comment, membership } = await requireCommentAccess(userId, commentId);
+    const isAuthor = comment.userId === userId;
+    const isAdmin = membership.role === "OWNER" || membership.role === "ADMIN";
 
-    if (existing.userId !== userId) {
-        return res.status(403).json({ error: "Not allowed to delete this comment" });
+    if (!isAuthor && !isAdmin) {
+        throw new AppError(403, "Not allowed to delete this comment");
     }
 
     await prisma.comment.delete({ where: { id: commentId } });
@@ -27,137 +37,78 @@ async function deleteCommentHandler(commentId: unknown, userId: string, res: Res
 
 // GET /comments?issueId=... - Fetch comments for an issue
 router.get("/comments", async (req: AuthRequest, res) => {
-    try {
-        const { issueId } = req.query;
-        if (!issueId || typeof issueId !== "string") {
-            return res.status(400).json({ error: "issueId query parameter is required" });
-        }
+    const userId = getAuthUserId(req);
+    const { issueId } = parseInput(getCommentsQuerySchema, req.query);
 
-        const comments = await prisma.comment.findMany({
-            where: { issueId },
-            include: {
-                user: { select: { id: true, email: true, name: true } },
-            },
-            orderBy: { createdAt: "asc" },
-        });
+    await requireIssueAccess(userId, issueId);
 
-        return res.status(200).json({ comments });
-    } catch (err) {
-        return res.status(500).json({ error: "Failed to fetch comments" });
-    }
+    const comments = await prisma.comment.findMany({
+        where: { issueId },
+        include: {
+            user: { select: { id: true, email: true, name: true } },
+        },
+        orderBy: { createdAt: "asc" },
+    });
+
+    return res.status(200).json({ comments });
 });
 
 // POST /comment - Add comment to an issue
 router.post("/comment", async (req: AuthRequest, res) => {
-    try {
-        const userId = req.userId;
-        if (!userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
+    const userId = getAuthUserId(req);
+    const { issueId, content } = parseInput(createCommentSchema, req.body);
 
-        const { issueId, content } = req.body;
-        if (!issueId || typeof content !== "string" || !content.trim()) {
-            return res.status(400).json({
-                error: "issueId and non-empty content are required",
-            });
-        }
+    await requireIssueAccess(userId, issueId);
 
-        const issue = await prisma.issue.findUnique({
-            where: { id: issueId },
-            select: { id: true },
-        });
-        if (!issue) {
-            return res.status(404).json({ error: "Issue not found" });
-        }
+    const comment = await prisma.comment.create({
+        data: {
+            issueId,
+            userId,
+            content,
+        },
+        include: {
+            user: { select: { id: true, email: true, name: true } },
+        },
+    });
 
-        const comment = await prisma.comment.create({
-            data: {
-                issueId,
-                userId,
-                content: content.trim(),
-            },
-            include: {
-                user: { select: { id: true, email: true, name: true } },
-            },
-        });
-
-        return res.status(201).json({
-            message: "Comment created",
-            comment,
-        });
-    } catch (err) {
-        return res.status(500).json({
-            error: "Failed to post comment",
-        });
-    }
+    return res.status(201).json({
+        message: "Comment created",
+        comment,
+    });
 });
 
 // PUT /comment - Edit an existing comment
 router.put("/comment", async (req: AuthRequest, res) => {
-    try {
-        const userId = req.userId;
-        if (!userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
+    const userId = getAuthUserId(req);
+    const { commentId, content } = parseInput(updateCommentSchema, req.body);
 
-        const { commentId, content } = req.body;
-        if (!commentId || typeof content !== "string" || !content.trim()) {
-            return res.status(400).json({
-                error: "commentId and non-empty content are required",
-            });
-        }
-
-        const existing = await prisma.comment.findUnique({
-            where: { id: commentId },
-        });
-        if (!existing) {
-            return res.status(404).json({ error: "Comment not found" });
-        }
-
-        if (existing.userId !== userId) {
-            return res.status(403).json({ error: "Not allowed to edit this comment" });
-        }
-
-        const updated = await prisma.comment.update({
-            where: { id: commentId },
-            data: { content: content.trim() },
-            include: {
-                user: { select: { id: true, email: true, name: true } },
-            },
-        });
-
-        return res.status(200).json({ message: "Comment updated", comment: updated });
-    } catch (err) {
-        return res.status(500).json({ error: "Failed to update comment" });
+    // Phase 1: Only the comment author can edit its content
+    const { comment } = await requireCommentAccess(userId, commentId);
+    if (comment.userId !== userId) {
+        throw new AppError(403, "Only the author can edit this comment");
     }
+
+    const updated = await prisma.comment.update({
+        where: { id: commentId },
+        data: { content },
+        include: {
+            user: { select: { id: true, email: true, name: true } },
+        },
+    });
+
+    return res.status(200).json({ message: "Comment updated", comment: updated });
 });
 
 // DELETE /comment/:commentId - Delete comment via URL param
 router.delete("/comment/:commentId", async (req: AuthRequest, res) => {
-    try {
-        const userId = req.userId;
-        if (!userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
-
-        return await deleteCommentHandler(req.params.commentId, userId, res);
-    } catch (err) {
-        return res.status(500).json({ error: "Failed to delete comment" });
-    }
+    const userId = getAuthUserId(req);
+    return deleteCommentHandler(userId, req.params.commentId, res);
 });
 
 // DELETE /comment - Delete comment via request body { commentId }
 router.delete("/comment", async (req: AuthRequest, res) => {
-    try {
-        const userId = req.userId;
-        if (!userId) {
-            return res.status(401).json({ error: "Unauthorized" });
-        }
-
-        return await deleteCommentHandler(req.body?.commentId, userId, res);
-    } catch (err) {
-        return res.status(500).json({ error: "Failed to delete comment" });
-    }
+    const userId = getAuthUserId(req);
+    return deleteCommentHandler(userId, req.body?.commentId, res);
 });
 
 export default router;

@@ -1,113 +1,96 @@
 import { Router } from "express";
 import { prisma } from "db";
-import { authMiddleware,type AuthRequest } from "../middleware/auth";
-
+import { authMiddleware, type AuthRequest } from "../middleware/auth";
+import {
+    getAuthUserId,
+    requireBoardAccess,
+    requireSectionAccess,
+} from "../middleware/authorize";
+import {
+    createSectionSchema,
+    getSectionsQuerySchema,
+    parseInput,
+    sectionIdBodySchema,
+    updateSectionSchema,
+} from "../schemas";
 
 const router = Router();
 router.use(authMiddleware);
 
 //POST ROUTER FOR ADDING NEW COLUMN IN A BOARD
-router.post("/section", async(req:AuthRequest, res) =>{
-    try{
-        const {title, boardId} = req.body;
-        if(!title || !boardId){
-            return res.status(400).json({
-                error: "Title and boardId are required"
-            });
-        }
+router.post("/section", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { title, boardId } = parseInput(createSectionSchema, req.body);
 
-        const section = await prisma.section.create({
-            data: {title, boardId},
-        });
-        return res.status(201).json({
-            message: "Section created", section
-        });
-    }catch(err) {
-        return res.status(500).json({
-            error:"Failed to create section"
-        })
-    }
+    // Phase 1: Confirm board exists and user belongs to its org
+    await requireBoardAccess(userId, boardId);
+
+    const section = await prisma.section.create({
+        data: { title, boardId },
+    });
+    return res.status(201).json({
+        message: "Section created",
+        section,
+    });
 });
 
 
 //GET ROUTER TO GET THE SECTIONS CREATED
-router.get("/sections", async (req:AuthRequest, res) =>{
-    try {
-        const {boardId} = req.query;
-        if(!boardId || typeof boardId !== "string") {
-            return res.status(400).json({
-                error:"boardId query param is required"
-            })
-        };
+router.get("/sections", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { boardId } = parseInput(getSectionsQuerySchema, req.query);
 
-        const sections = await prisma.section.findMany({
-            where: {boardId},
-            include: {
-                issues: {
-                    orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-                },
+    // Phase 1: Confirm board membership before returning columns
+    await requireBoardAccess(userId, boardId);
+
+    const sections = await prisma.section.findMany({
+        where: { boardId },
+        include: {
+            issues: {
+                orderBy: [{ position: "asc" }, { createdAt: "asc" }],
             },
-            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-        });
-        return res.status(200).json({
-            sections
-        });
-
-    } catch (err) {
-        return res.status(500).json({
-            error: "Failed to fetch sections"
-        });
-    }
+        },
+        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    });
+    return res.status(200).json({
+        sections,
+    });
 });
 
 
 //PUT ROUTER IN SECTIONS TO UPDATE THE TITLE
-router.put("/section", async(req: AuthRequest, res) => {
-    try {
-        const {sectionId, title} = req.body;
-        if(!sectionId || !title) {
-            return res.status(400).json({
-                error: "sectionId and title are required"
-            });
-        }
+router.put("/section", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { sectionId, title } = parseInput(updateSectionSchema, req.body);
 
-        const updated = await prisma.section.update({
-            where: {id: sectionId},
-            data: {title},
-        });
-        return res.status(200).json({
-            message:"Section updated", section: updated
-        });
-    } catch(err) {
-        return res.status(500).json({
-            error:"Failed to update section"
-        });
-    }
+    // Phase 1: Resolve section -> board -> org membership
+    await requireSectionAccess(userId, sectionId);
+
+    const updated = await prisma.section.update({
+        where: { id: sectionId },
+        data: { title },
+    });
+    return res.status(200).json({
+        message: "Section updated",
+        section: updated,
+    });
 });
 
 
 //DELETE ROUTER IN SECTIONS
-router.delete("/section", async(req:AuthRequest, res) =>{
-    try {
-        const {sectionId} = req.body;
-        if(!sectionId){
-            return res.status(400).json({
-                error:"sectionId is required"
-            });
-        }
+router.delete("/section", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const { sectionId } = parseInput(sectionIdBodySchema, req.body);
 
-        await prisma.section.delete({
-            where: {id: sectionId}
-        });
-        return res.status(200).json({
-            message: "Section deleted"
-        })
-    } catch(err) {
-        return res.status(500).json({
-            error:"Failed to delete section"
-        })
-    }
-    
+    // Phase 1: Verify user belongs to this section's org before deleting
+    await requireSectionAccess(userId, sectionId);
+
+    await prisma.section.delete({
+        where: { id: sectionId },
+    });
+    return res.status(200).json({
+        message: "Section deleted",
+    });
 });
 
 export default router;
