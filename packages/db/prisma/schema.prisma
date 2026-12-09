@@ -27,6 +27,12 @@ enum OtpPurpose {
 }
 
 
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
 
 model User {
   id          String       @id @default(cuid())
@@ -39,6 +45,7 @@ model User {
   memberships Membership[]
   comments    Comment[]
   refreshTokens RefreshToken[]
+  sentInvitations Invitation[]  @relation("SentInvitations")
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 }
@@ -49,6 +56,7 @@ model Organization {
   description String?
   memberships Membership[]
   boards      Board[]
+  invitations Invitation[] 
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 }
@@ -147,4 +155,25 @@ model OtpCode {
   createdAt DateTime @default(now())
 
   @@index([email, purpose])
+}
+
+
+
+model Invitation {
+  id          String       @id @default(cuid())
+  email       String
+  orgId       String
+  role        Role         @default(MEMBER)
+  tokenHash   String       @unique
+  invitedById String
+  status      InviteStatus @default(PENDING)
+  expiresAt   DateTime
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("SentInvitations", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([orgId, status])
+  @@index([email])
 }

@@ -1,5 +1,5 @@
 import nodemailer from "nodemailer";
-import type {OtpPurpose} from "db";
+import type {OtpPurpose, Role} from "db";
 import { env } from "../config/env";
 
 const hasSmtpConfig = Boolean(env.SMTP_USER && env.SMTP_PASS);
@@ -95,4 +95,35 @@ export async function sendWelcomeEmail(
         html,
         `Welcome email triggered for ${to}`
     );
+}
+
+export async function sendInviteEmail(
+  to: string,
+  orgName: string,
+  inviterEmail: string,
+  role: Role,
+  inviteLink: string
+) : Promise<void> {
+  const subject = `You're invited to join ${orgName} on FlowBoard`;
+  const html = `
+    <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
+      <h2>Join ${orgName} on FlowBoard</h2>
+      <p><strong>${inviterEmail}</strong> invited you to join <strong>${orgName}</strong> as a <strong>${role}</strong>.</p>
+      <p style="margin: 24px 0;">
+        <a href="${inviteLink}" style="background: #18181b; color: #fff; padding: 10px 18px; text-decoration: none; border-radius: 6px;">
+          Accept Invitation
+        </a>
+      </p>
+      <p style="color: #71717a; font-size: 13px;">
+        This invitation expires in 7 days. Sign in with <strong>${to}</strong> to accept it.
+      </p>
+    </div>
+  `;
+
+  await sendEmail(
+    to,
+    subject,
+    html,
+    `Invite Link for ${to} (${orgName} - ${role}): ${inviteLink}`
+  );
 }

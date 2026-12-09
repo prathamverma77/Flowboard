@@ -144,3 +144,45 @@ export const updateProfileSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty").max(80).optional(),
   avatarUrl: z.string().url("Valid URL is required").nullable().optional(),
 });
+
+
+
+// Organizations & Phase 3 Invitations / Memberships
+export const createOrgSchema = z.object({
+  name: z.string().trim().min(1, "Organization name is required").max(80),
+  description: z.string().trim().max(300).optional(),
+});
+
+export const orgIdBodySchema = z.object({
+  orgId: z.string().min(1, "orgId is required"),
+});
+
+export const inviteSchema = z.object({
+  email: z.string().trim().email("Valid email is required"),
+  orgId: z.string().min(1, "orgId is required"),
+  role: z.enum(["ADMIN", "MEMBER"]).default("MEMBER"),
+});
+
+export const acceptInviteSchema = z.object({
+  token: z.string().min(1, "Invitation token is required"),
+});
+
+export const getInvitationsQuerySchema = z.object({
+  orgId: z.string().min(1, "orgId query parameter is required"),
+});
+
+export const updateMemberRoleSchema = z.object({
+  userId: z.string().min(1, "userId is required"),
+  orgId: z.string().min(1, "orgId is required"),
+  role: z.enum(["ADMIN", "MEMBER"]),
+});
+
+export const transferOwnershipSchema = z.object({
+  orgId: z.string().min(1, "orgId is required"),
+  newOwnerId: z.string().min(1, "newOwnerId is required"),
+});
+
+export const deleteMembershipSchema = z.object({
+  userId: z.string().min(1, "userId is required"),
+  orgId: z.string().min(1, "orgId is required"),
+});
