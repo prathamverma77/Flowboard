@@ -16,25 +16,7 @@ export const signinSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-// Organizations
-export const createOrgSchema = z.object({
-  name: z.string().trim().min(1, "Organization name is required").max(80),
-  description: z.string().trim().max(300).optional(),
-});
 
-export const orgIdBodySchema = z.object({
-  orgId: z.string().min(1, "orgId is required"),
-});
-
-export const inviteSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
-  orgId: z.string().min(1, "orgId is required"),
-});
-
-export const deleteMembershipSchema = z.object({
-  userId: z.string().min(1, "userId is required"),
-  orgId: z.string().min(1, "orgId is required"),
-});
 
 // Boards
 export const createBoardSchema = z.object({

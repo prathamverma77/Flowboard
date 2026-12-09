@@ -1,204 +1,441 @@
+import crypto from "node:crypto";
 import { Router } from "express";
 import { prisma } from "db";
+import { env } from "../config/env";
+import { sendInviteEmail } from "../lib/mailer";
+import { hashToken } from "../lib/tokens";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import { getAuthUserId, requireOrgRole } from "../middleware/authorize";
 import { AppError } from "../middleware/errorHandler";
+import { otpLimiter } from "../middleware/rateLimiter";
 import {
-    createOrgSchema,
-    deleteMembershipSchema,
-    inviteSchema,
-    orgIdBodySchema,
-    parseInput,
+  acceptInviteSchema,
+  createOrgSchema,
+  deleteMembershipSchema,
+  getInvitationsQuerySchema,
+  inviteSchema,
+  orgIdBodySchema,
+  parseInput,
+  transferOwnershipSchema,
+  updateMemberRoleSchema,
 } from "../schemas";
 
+const INVITE_TTL_DAYS = 7;
+
 const router = Router();
+router.use(authMiddleware);
 
-router.use(authMiddleware); //all routes below require the valid jwt
-
-// Note (Phase 1): Express 5 automatically forwards thrown/async errors to the global errorHandler,
-// so routes no longer need repetitive try/catch blocks.
-
-// POST/ CREATE ORGANIZATION ROUTE
+// POST /organization - Create workspace & assign creator as OWNER
 router.post("/organization", async (req: AuthRequest, res) => {
-    // Phase 1: getAuthUserId throws 401 if missing; parseInput validates & trims req.body via Zod
-    const userId = getAuthUserId(req);
-    const { name, description } = parseInput(createOrgSchema, req.body);
+  const userId = getAuthUserId(req);
+  const { name, description } = parseInput(createOrgSchema, req.body);
 
-    // atomic transaction: Org + Owner Membership
-    const organization = await prisma.$transaction(async (tx) => {
-        const org = await tx.organization.create({
-            data: { name, description },
-        });
-
-        await tx.membership.create({
-            data: {
-                userId,
-                orgId: org.id,
-                role: "OWNER",
-            },
-        });
-
-        return org;
+  const organization = await prisma.$transaction(async (tx) => {
+    const org = await tx.organization.create({
+      data: { name, description },
     });
 
-    return res.status(201).json({
-        message: "Organization created",
-        organization,
+    await tx.membership.create({
+      data: { userId, orgId: org.id, role: "OWNER" },
     });
+
+    return org;
+  });
+
+  return res.status(201).json({
+    message: "Organization created",
+    organization,
+  });
 });
 
-
-//GET ORGANIZATIONS ROUTE
+// GET /organizations - List all organizations user belongs to
 router.get("/organizations", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
+  const userId = getAuthUserId(req);
 
-    const memberships = await prisma.membership.findMany({
-        where: { userId },
+  const memberships = await prisma.membership.findMany({
+    where: { userId },
+    include: {
+      organization: {
         include: {
-            organization: {
-                include: {
-                    _count: { select: { boards: true, memberships: true } },
-                },
-            },
+          _count: { select: { boards: true, memberships: true } },
         },
-    });
+      },
+    },
+  });
 
-    const orgs = memberships.map((m) => ({
-        ...m.organization,
-        role: m.role,
-    }));
+  const organizations = memberships.map((m) => ({
+    ...m.organization,
+    role: m.role,
+  }));
 
-    return res.status(200).json({ organizations: orgs });
+  return res.status(200).json({ organizations });
 });
 
-
-//DELETE ORGANIZATION ROUTE
+// DELETE /organization - Delete workspace (OWNER only)
 router.delete("/organization", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { orgId } = parseInput(orgIdBodySchema, req.body);
+  const userId = getAuthUserId(req);
+  const { orgId } = parseInput(orgIdBodySchema, req.body);
 
-    //permission check: must be the Owner
-    // Phase 1: Replaced manual membership lookup with centralized RBAC guard (throws 403 if not OWNER)
-    await requireOrgRole(userId, orgId, ["OWNER"]);
+  await requireOrgRole(userId, orgId, ["OWNER"]);
 
-    await prisma.organization.delete({ where: { id: orgId } });
-    return res.status(200).json({
-        message: "Organization deleted successfully",
-    });
+  await prisma.organization.delete({ where: { id: orgId } });
+  return res.status(200).json({
+    message: "Organization deleted successfully",
+  });
 });
 
-//INVITE ORGANIZATION ROUTE
-router.post("/invite", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { email, orgId } = parseInput(inviteSchema, req.body);
+// POST /invite - Create tokenized invite & send email (OWNER or ADMIN)
+router.post("/invite", otpLimiter, async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { email, orgId, role } = parseInput(inviteSchema, req.body);
 
-    //verify inviter is OWNER or ADMIN
-    // Phase 1: Centralized role check via requireOrgRole
-    await requireOrgRole(userId, orgId, ["OWNER", "ADMIN"]);
+  await requireOrgRole(userId, orgId, ["OWNER", "ADMIN"]);
 
-    //check if target user exists in Flowboard
-    const targetUser = await prisma.user.findUnique({ where: { email } });
-    if (!targetUser) {
-        throw new AppError(404, "User with this email is not registered yet");
+  const normalizedEmail = email.toLowerCase();
+
+  // Check if user with this email is already a member
+  const existingUser = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+    select: { id: true },
+  });
+
+  if (existingUser) {
+    const existingMembership = await prisma.membership.findUnique({
+      where: { userId_orgId: { userId: existingUser.id, orgId } },
+    });
+    if (existingMembership) {
+      throw new AppError(409, "User is already a member of this organization");
     }
+  }
 
-    //check if already a member
-    const existing = await prisma.membership.findUnique({
-        where: { userId_orgId: { userId: targetUser.id, orgId } },
-    });
-    if (existing) {
-        throw new AppError(409, "User is already a member of this organization");
-    }
+  const [org, inviter] = await Promise.all([
+    prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { name: true },
+    }),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    }),
+  ]);
 
-    //In a production setup the email is supposed to be send
-    //Directly creating member 
-    const membership = await prisma.membership.create({
-        data: {
-            userId: targetUser.id,
-            orgId,
-            role: "MEMBER",
-        },
+  if (!org || !inviter) {
+    throw new AppError(404, "Organization or inviter not found");
+  }
+
+  const rawToken = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashToken(rawToken);
+  const expiresAt = new Date(
+    Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000
+  );
+
+  // Revoke any previous pending invite for the same email + org before issuing a new one
+  const invitation = await prisma.$transaction(async (tx) => {
+    await tx.invitation.updateMany({
+      where: { email: normalizedEmail, orgId, status: "PENDING" },
+      data: { status: "REVOKED" },
     });
 
-    return res.status(201).json({
-        message: "User invited and added to the organization",
-        membership,
+    return tx.invitation.create({
+      data: {
+        email: normalizedEmail,
+        orgId,
+        role,
+        tokenHash,
+        invitedById: userId,
+        expiresAt,
+      },
+      select: {
+        id: true,
+        email: true,
+        orgId: true,
+        role: true,
+        status: true,
+        expiresAt: true,
+        createdAt: true,
+      },
     });
+  });
+
+  const inviteLink = `${env.FRONTEND_URL}/invite?token=${rawToken}`;
+  await sendInviteEmail(normalizedEmail, org.name, inviter.email, role, inviteLink);
+
+  return res.status(201).json({
+    message: "Invitation sent",
+    invitation,
+  });
 });
 
+// GET /invitations?orgId=... - List pending invitations for an org (OWNER or ADMIN)
+router.get("/invitations", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { orgId } = parseInput(getInvitationsQuerySchema, req.query);
 
-// ACCEPT ROUTE
+  await requireOrgRole(userId, orgId, ["OWNER", "ADMIN"]);
+
+  const invitations = await prisma.invitation.findMany({
+    where: {
+      orgId,
+      status: "PENDING",
+      expiresAt: { gt: new Date() },
+    },
+    select: {
+      id: true,
+      email: true,
+      role: true,
+      status: true,
+      expiresAt: true,
+      createdAt: true,
+      invitedBy: { select: { id: true, email: true, name: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  return res.status(200).json({ invitations });
+});
+
+// DELETE /invite/:inviteId - Revoke a pending invitation (OWNER or ADMIN)
+router.delete("/invite/:inviteId", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { inviteId } = req.params;
+
+  if (typeof inviteId !== "string" || !inviteId) {
+    throw new AppError(400, "Invalid inviteId");
+  }
+
+  const invitation = await prisma.invitation.findUnique({
+    where: { id: inviteId },
+    select: { id: true, orgId: true, status: true },
+  });
+
+  if (!invitation) {
+    throw new AppError(404, "Invitation not found");
+  }
+
+  await requireOrgRole(userId, invitation.orgId, ["OWNER", "ADMIN"]);
+
+  if (invitation.status !== "PENDING") {
+    throw new AppError(400, "Only pending invitations can be revoked");
+  }
+
+  await prisma.invitation.update({
+    where: { id: inviteId },
+    data: { status: "REVOKED" },
+  });
+
+  return res.status(200).json({ message: "Invitation revoked" });
+});
+
+// POST /accept - Accept tokenized invitation (must match logged-in user's email)
 router.post("/accept", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { orgId } = parseInput(orgIdBodySchema, req.body);
+  const userId = getAuthUserId(req);
+  const { token } = parseInput(acceptInviteSchema, req.body);
 
-    // Phase 1: Verify the organization exists before upserting membership (returns clean 404 instead of DB error)
-    const org = await prisma.organization.findUnique({
-        where: { id: orgId },
-        select: { id: true },
-    });
-    if (!org) {
-        throw new AppError(404, "Organization not found");
-    }
+  const [currentUser, invitation] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true },
+    }),
+    prisma.invitation.findUnique({
+      where: { tokenHash: hashToken(token) },
+    }),
+  ]);
 
-    //creates the membership if not already joined
-    const membership = await prisma.membership.upsert({
-        where: { userId_orgId: { userId, orgId } },
-        update: {},
-        create: {
-            userId,
-            orgId,
-            role: "MEMBER",
-        },
+  if (!currentUser) {
+    throw new AppError(404, "User not found");
+  }
+
+  if (!invitation) {
+    throw new AppError(404, "Invalid invitation token");
+  }
+
+  if (invitation.status !== "PENDING") {
+    throw new AppError(400, `Invitation has already been ${invitation.status.toLowerCase()}`);
+  }
+
+  if (invitation.expiresAt < new Date()) {
+    throw new AppError(400, "Invitation has expired");
+  }
+
+  if (currentUser.email.toLowerCase() !== invitation.email.toLowerCase()) {
+    throw new AppError(
+      403,
+      `This invitation was sent to ${invitation.email}. Please sign in with that account.`
+    );
+  }
+
+  const membership = await prisma.$transaction(async (tx) => {
+    await tx.invitation.update({
+      where: { id: invitation.id },
+      data: { status: "ACCEPTED" },
     });
 
-    return res.status(200).json({
-        message: "Invite accepted",
-        membership,
+    return tx.membership.upsert({
+      where: { userId_orgId: { userId, orgId: invitation.orgId } },
+      update: {},
+      create: {
+        userId,
+        orgId: invitation.orgId,
+        role: invitation.role,
+      },
     });
+  });
+
+  return res.status(200).json({
+    message: "Invite accepted",
+    membership,
+  });
 });
 
+// GET /organization/:orgId/members - List members of an organization
+router.get("/organization/:orgId/members", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { orgId } = req.params;
 
-// DELETE MEMBERSHIP ROUTE
+  if (typeof orgId !== "string" || !orgId) {
+    throw new AppError(400, "Invalid orgId");
+  }
+
+  await requireOrgRole(userId, orgId);
+
+  const memberships = await prisma.membership.findMany({
+    where: { orgId },
+    include: {
+      user: {
+        select: { id: true, email: true, name: true, avatarUrl: true },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const members = memberships.map((m) => ({
+    membershipId: m.id,
+    userId: m.user.id,
+    email: m.user.email,
+    name: m.user.name,
+    avatarUrl: m.user.avatarUrl,
+    role: m.role,
+    joinedAt: m.createdAt,
+  }));
+
+  return res.status(200).json({ members });
+});
+
+// PATCH /membership/role - Promote/demote member between ADMIN and MEMBER (OWNER only)
+router.patch("/membership/role", async (req: AuthRequest, res) => {
+  const currentUserId = getAuthUserId(req);
+  const { userId: targetUserId, orgId, role } = parseInput(
+    updateMemberRoleSchema,
+    req.body
+  );
+
+  await requireOrgRole(currentUserId, orgId, ["OWNER"]);
+
+  if (currentUserId === targetUserId) {
+    throw new AppError(400, "Owner cannot change their own role");
+  }
+
+  const targetMembership = await prisma.membership.findUnique({
+    where: { userId_orgId: { userId: targetUserId, orgId } },
+  });
+
+  if (!targetMembership) {
+    throw new AppError(404, "Membership not found");
+  }
+
+  const updated = await prisma.membership.update({
+    where: { id: targetMembership.id },
+    data: { role },
+  });
+
+  return res.status(200).json({
+    message: "Member role updated",
+    membership: updated,
+  });
+});
+
+// POST /organization/transfer-ownership - Transfer OWNER role to another member
+router.post("/organization/transfer-ownership", async (req: AuthRequest, res) => {
+  const currentUserId = getAuthUserId(req);
+  const { orgId, newOwnerId } = parseInput(transferOwnershipSchema, req.body);
+
+  await requireOrgRole(currentUserId, orgId, ["OWNER"]);
+
+  if (currentUserId === newOwnerId) {
+    throw new AppError(400, "You are already the organization owner");
+  }
+
+  const targetMembership = await prisma.membership.findUnique({
+    where: { userId_orgId: { userId: newOwnerId, orgId } },
+  });
+
+  if (!targetMembership) {
+    throw new AppError(404, "Target user is not a member of this organization");
+  }
+
+  await prisma.$transaction([
+    prisma.membership.update({
+      where: { userId_orgId: { userId: currentUserId, orgId } },
+      data: { role: "ADMIN" },
+    }),
+    prisma.membership.update({
+      where: { userId_orgId: { userId: newOwnerId, orgId } },
+      data: { role: "OWNER" },
+    }),
+  ]);
+
+  return res.status(200).json({ message: "Ownership transferred successfully" });
+});
+
+// DELETE /membership - Leave org or remove a member
 router.delete("/membership", async (req: AuthRequest, res) => {
-    const currentUserId = getAuthUserId(req);
-    const { userId: targetUserId, orgId } = parseInput(
-        deleteMembershipSchema,
-        req.body
+  const currentUserId = getAuthUserId(req);
+  const { userId: targetUserId, orgId } = parseInput(
+    deleteMembershipSchema,
+    req.body
+  );
+
+  const currentUserMembership = await requireOrgRole(currentUserId, orgId);
+  const isSelf = currentUserId === targetUserId;
+  const isPrivileged =
+    currentUserMembership.role === "OWNER" ||
+    currentUserMembership.role === "ADMIN";
+
+  if (!isSelf && !isPrivileged) {
+    throw new AppError(403, "Not authorized to remove members");
+  }
+
+  const targetMembership = await prisma.membership.findUnique({
+    where: { userId_orgId: { userId: targetUserId, orgId } },
+  });
+
+  if (!targetMembership) {
+    throw new AppError(404, "Membership not found");
+  }
+
+  if (targetMembership.role === "OWNER") {
+    throw new AppError(
+      400,
+      "Organization owner cannot leave without transferring ownership or deleting the org"
     );
+  }
 
-    // Phase 1: Verify current user belongs to this org (throws 403 if not)
-    const currentUserMembership = await requireOrgRole(currentUserId, orgId);
+  // Admins cannot remove other Admins (only OWNER can remove an ADMIN)
+  if (
+    !isSelf &&
+    targetMembership.role === "ADMIN" &&
+    currentUserMembership.role !== "OWNER"
+  ) {
+    throw new AppError(403, "Only the organization owner can remove an admin");
+  }
 
-    //users can remove themselves (leave), or owner/admin can remove other 
-    const isSelf = currentUserId === targetUserId;
-    const isPrivileged =
-        currentUserMembership.role === "OWNER" ||
-        currentUserMembership.role === "ADMIN";
+  await prisma.membership.delete({
+    where: { userId_orgId: { userId: targetUserId, orgId } },
+  });
 
-    if (!isSelf && !isPrivileged) {
-        throw new AppError(403, "Not authorized to remove members");
-    }
-
-    // Phase 1: Ensure target membership exists & prevent removing the org OWNER (must delete org instead)
-    const targetMembership = await prisma.membership.findUnique({
-        where: { userId_orgId: { userId: targetUserId, orgId } },
-    });
-    if (!targetMembership) {
-        throw new AppError(404, "Membership not found");
-    }
-
-    if (targetMembership.role === "OWNER") {
-        throw new AppError(400, "Organization owner cannot leave without deleting the org");
-    }
-
-    await prisma.membership.delete({
-        where: { userId_orgId: { userId: targetUserId, orgId } },
-    });
-
-    return res.status(200).json({
-        message: "Member removed successfully",
-    });
+  return res.status(200).json({
+    message: "Member removed successfully",
+  });
 });
 
 export default router;
