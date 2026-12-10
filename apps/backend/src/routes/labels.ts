@@ -21,4 +21,22 @@ router.get("/labels", async(req: AuthRequest, res) => {
     });
 
     return res.status(200).json({labels});
-})
+});
+
+//POST ROUTER FOR LABEL
+router.post("/label", async(req:AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const {orgId, name, color} =  parseInput(createLabelSchema, req.body);
+
+    await requireOrgRole(userId, orgId);
+
+    const label = await prisma.label.create({
+        data: {
+            orgId,
+            name,
+            ...(color && {color}),
+        },
+    });
+
+    return res.status(201).json({message: "Label created", label});
+});
