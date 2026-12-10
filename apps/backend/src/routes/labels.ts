@@ -40,3 +40,29 @@ router.post("/label", async(req:AuthRequest, res) => {
 
     return res.status(201).json({message: "Label created", label});
 });
+
+//DELETE LABEL ROUTER (OWNER or ADMIN)
+router.delete("/label/:labelId", async(req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const {labelId}  = req.params;
+
+    if(typeof labelId !== "string" || !labelId) {
+        throw new AppError(400, "Invalid labelId");
+    }
+
+    const label = await prisma.label.findUnique({
+        where: {id: labelId},
+        select: {id: true, orgId: true},
+    });
+
+    if(!label) {
+        throw new AppError(404, "Label not found");
+    }
+
+    await requireOrgRole(userId, label.orgId, ["OWNER", "ADMIN"]);
+
+    await prisma.label.delete({where: {id: labelId}});
+    return res.status(200).json({message: "Label deleted", labelId});
+});
+
+export default router
