@@ -13,6 +13,7 @@ import {
     parseInput,
     updateBoardSchema,
 } from "../schemas";
+import { AppError } from "../middleware/errorHandler";
 
 const router = Router();
 router.use(authMiddleware);
@@ -32,14 +33,16 @@ router.post("/board", async (req: AuthRequest, res) => {
             orgId,
             sections: {
                 create: [
-                    { title: "To Do" },
-                    { title: "In Progress" },
-                    { title: "Done" },
+                    { title: "To Do", position: 1000},
+                    { title: "In Progress", position: 2000},
+                    { title: "Done", position: 3000 },
                 ],
             },
         },
         include: {
-            sections: true,
+            sections: {
+                orderBy: [{position: "asc"}, {createdAt: "asc"}],
+            },
         },
     });
 
@@ -50,13 +53,24 @@ router.post("/board", async (req: AuthRequest, res) => {
 });
 
 
-//GET BOARDS ROUTE
+//GET BOARDS ROUTE updated with parameters
 router.get("/boards", async (req: AuthRequest, res) => {
     const userId = getAuthUserId(req);
-    const { orgId } = parseInput(getBoardsQuerySchema, req.query);
+    const { orgId, search, priority, assigneeId, labelId } = parseInput(getBoardsQuerySchema, req.query);
 
     //check membership
     await requireOrgRole(userId, orgId);
+
+    const issueWhere: Prisma.IssueWhereInput = {
+        ...(priority && {priority}),
+        ...(assigneeId && {assigneeId}),
+        ...(labelId && {labels:{some: {labelId}}}),
+        ...(search &&{
+            OR: [
+                {title: {contains: search, mode: "insensitive"}},
+            ],
+        }),
+    };
 
     const boards = await prisma.board.findMany({
         where: { orgId },
@@ -65,7 +79,17 @@ router.get("/boards", async (req: AuthRequest, res) => {
                 orderBy: [{ position: "asc" }, { createdAt: "asc" }],
                 include: {
                     issues: {
+                        where: issueWhere,
                         orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+                        include: {
+                            assignee: {
+                                select: {id: true, email: true, name: true, avatarUrl: true},
+                            },
+                            labels: {
+                                include: {label: true},
+                            },
+                            _count: {select: {comments: true}},
+                        },
                     }, //it'll return full nested kanban data for instant fronend rendering
                 },
             },
@@ -76,6 +100,30 @@ router.get("/boards", async (req: AuthRequest, res) => {
     return res.status(200).json({ boards });
 });
 
+
+// GET AUDIT ACTIVITY ROUTE
+router.get("/board/:boardId/activity", async(req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const {boardId} = req.params;
+
+    if(typeof boardId !== "string" || !boardId) {
+        throw new AppError(400, "Invalid boardId");
+    }
+
+    await requireBoardAccess(userId, boardId);
+
+    const activities = await prisma.activityLog.findMany({
+        where: {boardId},
+        include: {
+            user: {select: {id: true, email: true, name: true, avatarUrl: true}},
+            issue: {select: {id: true, title: true}},
+        },
+        orderBy: {createdAt: "desc"},
+        take: 50,
+    });
+
+    return res.status(200).json({activities});
+});
 
 //UPDATE BOARD ROUTE
 router.put("/board", async (req: AuthRequest, res) => {
