@@ -1,23 +1,67 @@
 import { Router, type Response } from "express";
-import { prisma } from "db";
-import { type AuthRequest, authMiddleware } from "../middleware/auth";
+import { prisma, type Prisma } from "db";
+import { logActivity } from "../lib/activity";
+import { notifyUser } from "../lib/notifications";
 import {
-    getAuthUserId,
-    requireBoardAccess,
-    requireIssueAccess,
-    requireSectionAccess,
+  computeFractionalPosition,
+  getNextAppendPosition,
+} from "../lib/ordering";
+import { authMiddleware, type AuthRequest } from "../middleware/auth";
+import {
+  getAuthUserId,
+  requireBoardAccess,
+  requireIssueAccess,
+  requireSectionAccess,
 } from "../middleware/authorize";
 import { AppError } from "../middleware/errorHandler";
 import {
-    createIssueSchema,
-    getIssuesQuerySchema,
-    moveIssueSchema,
-    parseInput,
-    updateIssueSchema,
+  createIssueSchema,
+  getIssuesQuerySchema,
+  moveIssueSchema,
+  parseInput,
+  updateIssueSchema,
 } from "../schemas";
+import { includes } from "zod";
+
 
 const router = Router();
 router.use(authMiddleware);
+
+const issuePreviewInclude = {
+    assignee: {
+        select: {id: true, email: true, name: true, avatarUrl: true},
+    },
+    reporter: {
+        select: {id: true, email: true, name: true, avatarUrl: true},
+    },
+    labels: {include: {label: true}},
+    _count: {select: {comments: true}},
+} satisfies Prisma.IssueInclude;
+
+async function validateAssigneeAndLabels(
+    orgId: string,
+    assigneeId?: string | null,
+    labelIds?: string[]
+) {
+    if(assigneeId) {
+        const member = await prisma.membership.findUnique({
+            where: {userId_orgId: {userId: assigneeId, orgId}},
+            select: {id: true},
+        });
+        if(!member) {
+            throw new AppError(400, "Assignee must be a member of this organization");
+        }
+    }
+
+    if(labelIds && labelIds.length > 0) {
+        const count = await prisma.label.count({
+            where: {id: {in: labelIds}, orgId},
+        });
+        if(count !== labelIds.length) {
+            throw new AppError(400, "One or more labels do not belong to this organization");
+        }
+    }
+}
 
 async function deleteIssueHandler(userId: string, issueId: unknown, res: Response) {
     if (typeof issueId !== "string" || !issueId) {
@@ -39,7 +83,15 @@ async function deleteIssueHandler(userId: string, issueId: unknown, res: Respons
 //POST ROUTER TO CREATE ISSUE
 router.post("/issue", async (req: AuthRequest, res) => {
     const userId = getAuthUserId(req);
-    const { title, description, priority, boardId, sectionId } = parseInput(
+    const { 
+        title,
+        description,
+        priority,
+        dueDate,
+        labelIds,
+        boardId,
+        sectionId
+     } = parseInput(
         createIssueSchema,
         req.body
     );
@@ -50,15 +102,56 @@ router.post("/issue", async (req: AuthRequest, res) => {
         throw new AppError(400, "Section does not belong to the specified board");
     }
 
-    const issue = await prisma.issue.create({
-        data: {
-            title,
-            description,
-            priority,
-            boardId,
-            sectionId,
-        },
+    await validateAssigneeAndLabels(section.board.orgId, assigneeId, labelIds);
+
+    const lastIssue = await prisma.issue.findFirst({
+        where: {sectionId},
+        orderBy: {position: "desc"},
+        select: {position: true},
     });
+
+
+    const issue = await prisma.issue.create({
+    data: {
+      title,
+      description,
+      priority,
+      dueDate: dueDate ? new Date(dueDate) : null,
+      boardId,
+      sectionId,
+      reporterId: userId,
+      assigneeId: assigneeId ?? null,
+      position: getNextAppendPosition(lastIssue?.position),
+      ...(labelIds &&
+        labelIds.length > 0 && {
+          labels: {
+            create: labelIds.map((labelId) => ({ labelId })),
+          },
+        }),
+    },
+    include: issuePreviewInclude,
+  });
+
+  void logActivity ({
+    boardId,
+    issueId: issue.id,
+    userId,
+    action: "ISSUE_CREATED",
+    metadata: {title: issue.title, sectionTitle: section.title},
+  });
+
+  if(assigneeId) {
+    void notifyUser({
+        recipientUserId: assigneeId,
+        actorUserId: userId,
+        type: "ISSUE_ASSIGNED",
+        title: "New Issue Assigned",
+        message: `You were assigned to "${issue.title}"`,
+        link: `/orgs/${section.board.orgId}/boards/${boardId}`,
+    })
+  }
+
+
     return res.status(201).json({
         message: "Issue created",
         issue,
