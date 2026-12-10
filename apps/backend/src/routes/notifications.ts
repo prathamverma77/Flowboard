@@ -24,3 +24,27 @@ router.get("/notifications", async(req: AuthRequest, res) => {
 
     return res.status(200).json({notifications, unreadCount});
 })
+
+//PATCH ROUTER TO MARK NOTIFICATION AS READ
+router.patch("notifications/read", async (req: AuthRequest, res) => {
+    const userId = getAuthUserId(req);
+    const {notificationId} = parseInput(
+        markNotificationsReadSchema,
+        req.body ?? {}
+    );
+
+    await prisma.notification.updateMany({
+    where: {
+      userId,
+      isRead: false,
+      ...(notificationId && { id: notificationId }),
+    },
+    data: { isRead: true },
+  });
+
+  return res.status(200).json({ message: "Notifications marked as read" });
+
+
+});
+
+export default router;
