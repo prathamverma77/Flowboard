@@ -21,97 +21,92 @@ import {
   parseInput,
   updateIssueSchema,
 } from "../schemas";
-import { includes } from "zod";
-
 
 const router = Router();
 router.use(authMiddleware);
 
 const issuePreviewInclude = {
-    assignee: {
-        select: {id: true, email: true, name: true, avatarUrl: true},
-    },
-    reporter: {
-        select: {id: true, email: true, name: true, avatarUrl: true},
-    },
-    labels: {include: {label: true}},
-    _count: {select: {comments: true}},
+  assignee: {
+    select: { id: true, email: true, name: true, avatarUrl: true },
+  },
+  reporter: {
+    select: { id: true, email: true, name: true, avatarUrl: true },
+  },
+  labels: { include: { label: true } },
+  _count: { select: { comments: true } },
 } satisfies Prisma.IssueInclude;
 
 async function validateAssigneeAndLabels(
-    orgId: string,
-    assigneeId?: string | null,
-    labelIds?: string[]
+  orgId: string,
+  assigneeId?: string | null,
+  labelIds?: string[]
 ) {
-    if(assigneeId) {
-        const member = await prisma.membership.findUnique({
-            where: {userId_orgId: {userId: assigneeId, orgId}},
-            select: {id: true},
-        });
-        if(!member) {
-            throw new AppError(400, "Assignee must be a member of this organization");
-        }
+  if (assigneeId) {
+    const member = await prisma.membership.findUnique({
+      where: { userId_orgId: { userId: assigneeId, orgId } },
+      select: { id: true },
+    });
+    if (!member) {
+      throw new AppError(400, "Assignee must be a member of this organization");
     }
+  }
 
-    if(labelIds && labelIds.length > 0) {
-        const count = await prisma.label.count({
-            where: {id: {in: labelIds}, orgId},
-        });
-        if(count !== labelIds.length) {
-            throw new AppError(400, "One or more labels do not belong to this organization");
-        }
+  if (labelIds && labelIds.length > 0) {
+    const count = await prisma.label.count({
+      where: { id: { in: labelIds }, orgId },
+    });
+    if (count !== labelIds.length) {
+      throw new AppError(400, "One or more labels do not belong to this organization");
     }
+  }
 }
 
-async function deleteIssueHandler(userId: string, issueId: unknown, res: Response) {
-    if (typeof issueId !== "string" || !issueId) {
-        throw new AppError(400, "Invalid issueId");
-    }
+async function deleteIssueHandler(
+  userId: string,
+  issueId: unknown,
+  res: Response
+) {
+  if (typeof issueId !== "string" || !issueId) {
+    throw new AppError(400, "Invalid issueId");
+  }
 
-    // Phase 1: Verify user belongs to this issue's org before deleting
-    await requireIssueAccess(userId, issueId);
+  await requireIssueAccess(userId, issueId);
+  await prisma.issue.delete({ where: { id: issueId } });
 
-    await prisma.issue.delete({
-        where: { id: issueId },
-    });
-    return res.status(200).json({
-        message: "Issue deleted successfully",
-        issueId,
-    });
+  return res.status(200).json({
+    message: "Issue deleted successfully",
+    issueId,
+  });
 }
 
-//POST ROUTER TO CREATE ISSUE
+// POST /issue
 router.post("/issue", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { 
-        title,
-        description,
-        priority,
-        dueDate,
-        labelIds,
-        boardId,
-        sectionId
-     } = parseInput(
-        createIssueSchema,
-        req.body
-    );
+  const userId = getAuthUserId(req);
+  const {
+    title,
+    description,
+    priority,
+    dueDate,
+    assigneeId,
+    labelIds,
+    boardId,
+    sectionId,
+  } = parseInput(createIssueSchema, req.body);
 
-    // Phase 1: Confirm org membership & ensure section belongs to the target board
-    const { section } = await requireSectionAccess(userId, sectionId);
-    if (section.boardId !== boardId) {
-        throw new AppError(400, "Section does not belong to the specified board");
-    }
+  const { section } = await requireSectionAccess(userId, sectionId);
+  if (section.boardId !== boardId) {
+    throw new AppError(400, "Section does not belong to the specified board");
+  }
 
-    await validateAssigneeAndLabels(section.board.orgId, assigneeId, labelIds);
+  await validateAssigneeAndLabels(section.board.orgId, assigneeId, labelIds);
 
-    const lastIssue = await prisma.issue.findFirst({
-        where: {sectionId},
-        orderBy: {position: "desc"},
-        select: {position: true},
-    });
+  const lastIssue = await prisma.issue.findFirst({
+    where: { sectionId },
+    orderBy: { position: "desc" },
+    select: { position: true },
+  });
 
-
-    const issue = await prisma.issue.create({
+  const issue = await prisma.issue.create({
     data: {
       title,
       description,
@@ -132,162 +127,268 @@ router.post("/issue", async (req: AuthRequest, res) => {
     include: issuePreviewInclude,
   });
 
-  void logActivity ({
+  void logActivity({
     boardId,
     issueId: issue.id,
     userId,
     action: "ISSUE_CREATED",
-    metadata: {title: issue.title, sectionTitle: section.title},
+    metadata: { title: issue.title, sectionTitle: section.title },
   });
 
-  if(assigneeId) {
+  if (assigneeId) {
     void notifyUser({
+      recipientUserId: assigneeId,
+      actorUserId: userId,
+      type: "ISSUE_ASSIGNED",
+      title: "New Issue Assigned",
+      message: `You were assigned to "${issue.title}"`,
+      link: `/orgs/${section.board.orgId}/boards/${boardId}`,
+    });
+  }
+
+  return res.status(201).json({ message: "Issue created", issue });
+});
+
+// GET /issues?boardId=...&sectionId=...&search=...&priority=...&assigneeId=...&labelId=...
+router.get("/issues", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { boardId, sectionId, search, priority, assigneeId, labelId } =
+    parseInput(getIssuesQuerySchema, req.query);
+
+  if (!boardId && !sectionId) {
+    throw new AppError(400, "Either boardId or sectionId query parameter is required");
+  }
+
+  if (boardId) {
+    await requireBoardAccess(userId, boardId);
+  } else if (sectionId) {
+    await requireSectionAccess(userId, sectionId);
+  }
+
+  const issues = await prisma.issue.findMany({
+    where: {
+      ...(boardId && { boardId }),
+      ...(sectionId && { sectionId }),
+      ...(priority && { priority }),
+      ...(assigneeId && { assigneeId }),
+      ...(labelId && { labels: { some: { labelId } } }),
+      ...(search && {
+        OR: [
+          { title: { contains: search, mode: "insensitive" } },
+          { description: { contains: search, mode: "insensitive" } },
+        ],
+      }),
+    },
+    include: issuePreviewInclude,
+    orderBy: [{ position: "asc" }, { createdAt: "desc" }],
+  });
+
+  return res.status(200).json({ issues });
+});
+
+// GET /issue/:issueId - Full issue details + comments + activity history
+router.get("/issue/:issueId", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { issueId } = req.params;
+
+  if (typeof issueId !== "string" || !issueId) {
+    throw new AppError(400, "Invalid issueId");
+  }
+
+  await requireIssueAccess(userId, issueId);
+
+  const issue = await prisma.issue.findUnique({
+    where: { id: issueId },
+    include: {
+      section: true,
+      board: true,
+      ...issuePreviewInclude,
+      comments: {
+        orderBy: { createdAt: "asc" },
+        include: {
+          user: { select: { id: true, email: true, name: true, avatarUrl: true } },
+        },
+      },
+      activities: {
+        orderBy: { createdAt: "desc" },
+        take: 30,
+        include: {
+          user: { select: { id: true, email: true, name: true, avatarUrl: true } },
+        },
+      },
+    },
+  });
+
+  if (!issue) {
+    throw new AppError(404, "Issue not found");
+  }
+
+  return res.status(200).json({ issue });
+});
+
+// PUT /issue
+router.put("/issue", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const {
+    issueId,
+    title,
+    description,
+    priority,
+    dueDate,
+    assigneeId,
+    labelIds,
+  } = parseInput(updateIssueSchema, req.body);
+
+  const { issue: existing } = await requireIssueAccess(userId, issueId);
+  await validateAssigneeAndLabels(existing.board.orgId, assigneeId, labelIds);
+
+  const updated = await prisma.issue.update({
+    where: { id: issueId },
+    data: {
+      ...(title !== undefined && { title }),
+      ...(description !== undefined && { description }),
+      ...(priority !== undefined && { priority }),
+      ...(dueDate !== undefined && {
+        dueDate: dueDate ? new Date(dueDate) : null,
+      }),
+      ...(assigneeId !== undefined && { assigneeId }),
+      ...(labelIds !== undefined && {
+        labels: {
+          deleteMany: {},
+          create: labelIds.map((labelId) => ({ labelId })),
+        },
+      }),
+    },
+    include: issuePreviewInclude,
+  });
+
+  if (assigneeId !== undefined && assigneeId !== existing.assigneeId) {
+    void logActivity({
+      boardId: existing.boardId,
+      issueId: existing.id,
+      userId,
+      action: "ISSUE_ASSIGNED",
+      metadata: { assigneeId },
+    });
+
+    if (assigneeId) {
+      void notifyUser({
         recipientUserId: assigneeId,
         actorUserId: userId,
         type: "ISSUE_ASSIGNED",
-        title: "New Issue Assigned",
-        message: `You were assigned to "${issue.title}"`,
-        link: `/orgs/${section.board.orgId}/boards/${boardId}`,
-    })
+        title: "Issue Assigned to You",
+        message: `You were assigned to "${updated.title}"`,
+        link: `/orgs/${existing.board.orgId}/boards/${existing.boardId}`,
+      });
+    }
+  } else {
+    void logActivity({
+      boardId: existing.boardId,
+      issueId: existing.id,
+      userId,
+      action: "ISSUE_UPDATED",
+      metadata: { title: updated.title },
+    });
   }
 
-
-    return res.status(201).json({
-        message: "Issue created",
-        issue,
-    });
+  return res.status(200).json({ message: "Issue updated", issue: updated });
 });
 
-
-//GET ROUTER TO FETCH ALL ISSUES
-router.get("/issues", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { boardId, sectionId } = parseInput(getIssuesQuerySchema, req.query);
-
-    if (!boardId && !sectionId) {
-        throw new AppError(400, "Either boardId or sectionId query parameter is required");
-    }
-
-    // Phase 1: Require membership on whichever scope (board or section) is queried
-    if (boardId) {
-        await requireBoardAccess(userId, boardId);
-    } else if (sectionId) {
-        await requireSectionAccess(userId, sectionId);
-    }
-
-    const issues = await prisma.issue.findMany({
-        where: {
-            ...(boardId && { boardId }),
-            ...(sectionId && { sectionId }),
-        },
-        orderBy: [{ position: "asc" }, { createdAt: "desc" }],
-    });
-    return res.status(200).json({
-        issues,
-    });
-});
-
-
-//GET ROUTER FOR SINGLE FETCH ISSUE
-router.get("/issue/:issueId", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { issueId } = req.params;
-
-    if (typeof issueId !== "string" || !issueId) {
-        throw new AppError(400, "Invalid issueId");
-    }
-
-    // Phase 1: Verify user has access to this issue's board/org
-    await requireIssueAccess(userId, issueId);
-
-    const issue = await prisma.issue.findUnique({
-        where: { id: issueId },
-        include: {
-            section: true,
-            board: true,
-            comments: {
-                orderBy: { createdAt: "asc" },
-                include: {
-                    user: { select: { id: true, email: true, name: true } },
-                },
-            },
-        },
-    });
-
-    if (!issue) {
-        throw new AppError(404, "Issue not found");
-    }
-
-    return res.status(200).json({
-        issue,
-    });
-});
-
-
-//PUT ROUTER TO UPDATE ISSUE
-router.put("/issue", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { issueId, title, description, priority } = parseInput(
-        updateIssueSchema,
-        req.body
-    );
-
-    await requireIssueAccess(userId, issueId);
-
-    const updated = await prisma.issue.update({
-        where: { id: issueId },
-        data: {
-            ...(title !== undefined && { title }),
-            ...(description !== undefined && { description }),
-            ...(priority !== undefined && { priority }),
-        },
-    });
-    return res.status(200).json({
-        message: "Issue updated",
-        issue: updated,
-    });
-});
-
-
-//PUT ROUTER FOR MOVE 
+// PUT /issue/move - Cross-column or same-column drag-and-drop using fractional indexing
 router.put("/issue/move", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { issueId, toSectionId, position } = parseInput(moveIssueSchema, req.body);
+  const userId = getAuthUserId(req);
+  const { issueId, toSectionId, prevIssueId, nextIssueId, position } =
+    parseInput(moveIssueSchema, req.body);
 
-    // Phase 1: Verify access on both source issue and destination section
-    const { issue: existingIssue } = await requireIssueAccess(userId, issueId);
-    const { section: targetSection } = await requireSectionAccess(userId, toSectionId);
+  const { issue: existingIssue } = await requireIssueAccess(userId, issueId);
+  const { section: targetSection } = await requireSectionAccess(
+    userId,
+    toSectionId
+  );
 
-    if (targetSection.boardId !== existingIssue.boardId) {
-        throw new AppError(400, "Cannot move issue to a section in another board");
+  if (targetSection.boardId !== existingIssue.boardId) {
+    throw new AppError(400, "Cannot move issue to a section in another board");
+  }
+
+  let newPosition = position;
+  if (newPosition === undefined) {
+    if (prevIssueId || nextIssueId) {
+      const [prevIssue, nextIssue] = await Promise.all([
+        prevIssueId
+          ? prisma.issue.findUnique({
+              where: { id: prevIssueId },
+              select: { position: true, sectionId: true },
+            })
+          : null,
+        nextIssueId
+          ? prisma.issue.findUnique({
+              where: { id: nextIssueId },
+              select: { position: true, sectionId: true },
+            })
+          : null,
+      ]);
+
+      if (
+        (prevIssue && prevIssue.sectionId !== toSectionId) ||
+        (nextIssue && nextIssue.sectionId !== toSectionId)
+      ) {
+        throw new AppError(400, "Neighbor issues must belong to destination section");
+      }
+
+      newPosition = computeFractionalPosition(
+        prevIssue?.position,
+        nextIssue?.position
+      );
+    } else {
+      // Dropped onto column without neighbors -> append at end of destination column
+      const lastInTarget = await prisma.issue.findFirst({
+        where: { sectionId: toSectionId, id: { not: issueId } },
+        orderBy: { position: "desc" },
+        select: { position: true },
+      });
+      newPosition = getNextAppendPosition(lastInTarget?.position);
     }
+  }
 
-    //update the card's sectionId (and optional position)
-    const movedIssue = await prisma.issue.update({
-        where: { id: issueId },
-        data: {
-            sectionId: toSectionId,
-            ...(position !== undefined && { position }),
-        },
-    });
+  const movedIssue = await prisma.issue.update({
+    where: { id: issueId },
+    data: {
+      sectionId: toSectionId,
+      position: newPosition,
+    },
+    include: issuePreviewInclude,
+  });
 
-    return res.status(200).json({
-        message: "Card moved successfully",
-        issue: movedIssue,
+  if (existingIssue.sectionId !== toSectionId) {
+    void logActivity({
+      boardId: existingIssue.boardId,
+      issueId: existingIssue.id,
+      userId,
+      action: "ISSUE_MOVED",
+      metadata: {
+        fromSectionId: existingIssue.sectionId,
+        toSectionId,
+        toSectionTitle: targetSection.title,
+      },
     });
+  }
+
+  return res.status(200).json({
+    message: "Card moved successfully",
+    issue: movedIssue,
+  });
 });
 
-
-//DELETE ROUTER FOR ISSUE (URL param)
+// DELETE /issue/:issueId
 router.delete("/issue/:issueId", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    return deleteIssueHandler(userId, req.params.issueId, res);
+  const userId = getAuthUserId(req);
+  return deleteIssueHandler(userId, req.params.issueId, res);
 });
 
-//DELETE ROUTER FOR ISSUE (request body)
+// DELETE /issue
 router.delete("/issue", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    return deleteIssueHandler(userId, req.body?.issueId, res);
+  const userId = getAuthUserId(req);
+  return deleteIssueHandler(userId, req.body?.issueId, res);
 });
 
 export default router;
