@@ -13,6 +13,8 @@ import {
     parseInput,
     updateCommentSchema,
 } from "../schemas";
+import { logActivity } from "../lib/activity";
+import { notifyUser } from "../lib/notifications";
 
 const router = Router();
 router.use(authMiddleware);
@@ -55,26 +57,42 @@ router.get("/comments", async (req: AuthRequest, res) => {
 
 // POST /comment - Add comment to an issue
 router.post("/comment", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { issueId, content } = parseInput(createCommentSchema, req.body);
+  const userId = getAuthUserId(req);
+  const { issueId, content } = parseInput(createCommentSchema, req.body);
 
-    await requireIssueAccess(userId, issueId);
+  const { issue } = await requireIssueAccess(userId, issueId);
 
-    const comment = await prisma.comment.create({
-        data: {
-            issueId,
-            userId,
-            content,
-        },
-        include: {
-            user: { select: { id: true, email: true, name: true } },
-        },
+  const comment = await prisma.comment.create({
+    data: { issueId, userId, content },
+    include: {
+      user: { select: { id: true, email: true, name: true, avatarUrl: true } },
+    },
+  });
+
+  void logActivity({
+    boardId: issue.boardId,
+    issueId,
+    userId,
+    action: "COMMENT_ADDED",
+    metadata: { commentId: comment.id },
+  });
+
+  const recipients = new Set<string>();
+  if (issue.assigneeId) recipients.add(issue.assigneeId);
+  if (issue.reporterId) recipients.add(issue.reporterId);
+
+  for (const recipientUserId of recipients) {
+    void notifyUser({
+      recipientUserId,
+      actorUserId: userId,
+      type: "COMMENT_ADDED",
+      title: "New Comment on Issue",
+      message: `${comment.user.name || comment.user.email} commented on "${issue.title}"`,
+      link: `/orgs/${issue.board.orgId}/boards/${issue.boardId}`,
     });
+  }
 
-    return res.status(201).json({
-        message: "Comment created",
-        comment,
-    });
+  return res.status(201).json({ message: "Comment created", comment });
 });
 
 // PUT /comment - Edit an existing comment

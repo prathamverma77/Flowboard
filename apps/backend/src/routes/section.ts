@@ -16,6 +16,7 @@ import {
   sectionIdBodySchema,
   updateSectionSchema,
 } from "../schemas";
+import { AppError } from "../middleware/errorHandler";
 
 const router = Router();
 router.use(authMiddleware);
