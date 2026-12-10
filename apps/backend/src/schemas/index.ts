@@ -18,7 +18,7 @@ export const signinSchema = z.object({
 
 
 
-// Boards
+// Boards (Phase 4: optional search & issue filters on GET /boards)
 export const createBoardSchema = z.object({
   title: z.string().trim().min(1, "Board title is required").max(100),
   orgId: z.string().min(1, "orgId is required"),
@@ -26,6 +26,10 @@ export const createBoardSchema = z.object({
 
 export const getBoardsQuerySchema = z.object({
   orgId: z.string().min(1, "orgId query parameter is required"),
+  search: z.string().trim().optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  assigneeId: z.string().min(1).optional(),
+  labelId: z.string().min(1).optional(),
 });
 
 export const updateBoardSchema = z.object({
@@ -37,7 +41,7 @@ export const boardIdBodySchema = z.object({
   boardId: z.string().min(1, "boardId is required"),
 });
 
-// Sections
+// Sections (Phase 4: added reorderSectionSchema)
 export const createSectionSchema = z.object({
   title: z.string().trim().min(1, "Section title is required").max(80),
   boardId: z.string().min(1, "boardId is required"),
@@ -52,15 +56,25 @@ export const updateSectionSchema = z.object({
   title: z.string().trim().min(1, "title is required").max(80),
 });
 
+export const reorderSectionSchema = z.object({
+  sectionId: z.string().min(1, "sectionId is required"),
+  prevSectionId: z.string().min(1).nullable().optional(),
+  nextSectionId: z.string().min(1).nullable().optional(),
+  position: z.number().optional(),
+});
+
 export const sectionIdBodySchema = z.object({
   sectionId: z.string().min(1, "sectionId is required"),
 });
 
-// Issues
+// Issues (Phase 4: assignee, dueDate, labels, search filters, fractional move)
 export const createIssueSchema = z.object({
   title: z.string().trim().min(1, "Issue title is required").max(200),
   description: z.string().trim().max(5000).optional(),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  dueDate: z.string().datetime().nullable().optional(),
+  assigneeId: z.string().min(1).nullable().optional(),
+  labelIds: z.array(z.string().min(1)).optional(),
   boardId: z.string().min(1, "boardId is required"),
   sectionId: z.string().min(1, "sectionId is required"),
 });
@@ -68,6 +82,10 @@ export const createIssueSchema = z.object({
 export const getIssuesQuerySchema = z.object({
   boardId: z.string().min(1).optional(),
   sectionId: z.string().min(1).optional(),
+  search: z.string().trim().optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  assigneeId: z.string().min(1).optional(),
+  labelId: z.string().min(1).optional(),
 });
 
 export const updateIssueSchema = z.object({
@@ -75,12 +93,17 @@ export const updateIssueSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(5000).nullable().optional(),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
+  dueDate: z.string().datetime().nullable().optional(),
+  assigneeId: z.string().min(1).nullable().optional(),
+  labelIds: z.array(z.string().min(1)).optional(),
 });
 
 export const moveIssueSchema = z.object({
   issueId: z.string().min(1, "issueId is required"),
   toSectionId: z.string().min(1, "toSectionId is required"),
-  position: z.number().int().optional(),
+  prevIssueId: z.string().min(1).nullable().optional(),
+  nextIssueId: z.string().min(1).nullable().optional(),
+  position: z.number().optional(),
 });
 
 // Comments
@@ -167,4 +190,22 @@ export const transferOwnershipSchema = z.object({
 export const deleteMembershipSchema = z.object({
   userId: z.string().min(1, "userId is required"),
   orgId: z.string().min(1, "orgId is required"),
+});
+
+// Phase 4: Labels & Notifications
+export const getLabelsQuerySchema = z.object({
+  orgId: z.string().min(1, "orgId query parameter is required"),
+});
+
+export const createLabelSchema = z.object({
+  orgId: z.string().min(1, "orgId is required"),
+  name: z.string().trim().min(1, "Label name is required").max(30),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Color must be a 6-digit hex code")
+    .optional(),
+});
+
+export const markNotificationsReadSchema = z.object({
+  notificationId: z.string().min(1).optional(),
 });
