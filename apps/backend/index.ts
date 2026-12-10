@@ -13,6 +13,8 @@ import boardRoutes from "./src/routes/board";
 import sectionRoutes from "./src/routes/section";
 import issueRoutes from "./src/routes/issue";
 import commentRoutes from "./src/routes/comments";
+import labelRoutes from "./src/routes/labels";
+import notificationRoutes from "./src/routes/notifications";
 
 const app = express();
 
@@ -38,6 +40,8 @@ app.use("/", boardRoutes);
 app.use("/", sectionRoutes);
 app.use("/", issueRoutes);
 app.use("/", commentRoutes);
+app.use("/", labelRoutes);
+app.use("/", notificationRoutes);
 
 // Global error handler (must be registered last)
 app.use(errorHandler);

@@ -68,6 +68,7 @@ router.get("/boards", async (req: AuthRequest, res) => {
         ...(search &&{
             OR: [
                 {title: {contains: search, mode: "insensitive"}},
+                {description: {contains: search, mode: "insensitive"}},
             ],
         }),
     };
