@@ -148,18 +148,21 @@ router.put("/section/reorder", async (req: AuthRequest, res) => {
 
 //DELETE ROUTER IN SECTIONS
 router.delete("/section", async (req: AuthRequest, res) => {
-    const userId = getAuthUserId(req);
-    const { sectionId } = parseInput(sectionIdBodySchema, req.body);
+  const userId = getAuthUserId(req);
+  const { sectionId } = parseInput(sectionIdBodySchema, req.body);
 
-    // Phase 1: Verify user belongs to this section's org before deleting
-    await requireSectionAccess(userId, sectionId);
+  const { section } = await requireSectionAccess(userId, sectionId);
 
-    await prisma.section.delete({
-        where: { id: sectionId },
-    });
-    return res.status(200).json({
-        message: "Section deleted",
-    });
+  await prisma.section.delete({ where: { id: sectionId } });
+
+  void logActivity({
+    boardId: section.boardId,
+    userId,
+    action: "SECTION_DELETED",
+    metadata: { title: section.title },
+  });
+
+  return res.status(200).json({ message: "Section deleted" });
 });
 
 export default router;
