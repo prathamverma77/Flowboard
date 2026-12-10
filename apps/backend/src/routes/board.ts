@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { prisma } from "db";
+import { prisma, type Prisma } from "db";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import {
     getAuthUserId,

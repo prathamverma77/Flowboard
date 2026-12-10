@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { prisma } from "db";
+import { logActivity } from "../lib/activity";
+import { computeFractionalPosition, getNextAppendPosition } from "../lib/ordering";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import {
     getAuthUserId,
@@ -8,10 +10,11 @@ import {
 } from "../middleware/authorize";
 import {
     createSectionSchema,
-    getSectionsQuerySchema,
-    parseInput,
-    sectionIdBodySchema,
-    updateSectionSchema,
+  getSectionsQuerySchema,
+  parseInput,
+  reorderSectionSchema,
+  sectionIdBodySchema,
+  updateSectionSchema,
 } from "../schemas";
 
 const router = Router();
@@ -25,9 +28,24 @@ router.post("/section", async (req: AuthRequest, res) => {
     // Phase 1: Confirm board exists and user belongs to its org
     await requireBoardAccess(userId, boardId);
 
+    const lastSection = await prisma.section.findFirst({
+        where: {boardId},
+        orderBy: {position: "desc"},
+        select: {position: true},
+    })
+
     const section = await prisma.section.create({
-        data: { title, boardId },
+        data: { title, boardId, position: getNextAppendPosition(lastSection?.position) },
     });
+
+
+    void logActivity ({
+        boardId,
+        userId,
+        action: "SECTION_CREATED",
+        metadata: {title: section.title},
+    });
+    
     return res.status(201).json({
         message: "Section created",
         section,
@@ -48,6 +66,13 @@ router.get("/sections", async (req: AuthRequest, res) => {
         include: {
             issues: {
                 orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+                include: {
+                    assignee: {
+                        select: {id: true, email: true, name: true, avatarUrl: true},
+                    },
+                    labels: {include: {label: true}},
+                    _count: {select: {comments: true}},
+                },
             },
         },
         orderBy: [{ position: "asc" }, { createdAt: "asc" }],
@@ -76,6 +101,50 @@ router.put("/section", async (req: AuthRequest, res) => {
     });
 });
 
+//PUT FOR COLUMN DRAG AND DROP order
+router.put("/section/reorder", async (req: AuthRequest, res) => {
+  const userId = getAuthUserId(req);
+  const { sectionId, prevSectionId, nextSectionId, position } = parseInput(
+    reorderSectionSchema,
+    req.body
+  );
+
+  const { section } = await requireSectionAccess(userId, sectionId);
+
+  let newPosition = position;
+  if (newPosition === undefined) {
+    const [prevSec, nextSec] = await Promise.all([
+      prevSectionId
+        ? prisma.section.findUnique({
+            where: { id: prevSectionId },
+            select: { position: true, boardId: true },
+          })
+        : null,
+      nextSectionId
+        ? prisma.section.findUnique({
+            where: { id: nextSectionId },
+            select: { position: true, boardId: true },
+          })
+        : null,
+    ]);
+
+    if (
+      (prevSec && prevSec.boardId !== section.boardId) ||
+      (nextSec && nextSec.boardId !== section.boardId)
+    ) {
+      throw new AppError(400, "Neighbor sections must belong to the same board");
+    }
+
+    newPosition = computeFractionalPosition(prevSec?.position, nextSec?.position);
+  }
+
+  const updated = await prisma.section.update({
+    where: { id: sectionId },
+    data: { position: newPosition },
+  });
+
+  return res.status(200).json({ message: "Section reordered", section: updated });
+});
 
 //DELETE ROUTER IN SECTIONS
 router.delete("/section", async (req: AuthRequest, res) => {
