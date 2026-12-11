@@ -1,20 +1,25 @@
-import React from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
-import { useAuth } from "./context/AuthContext";
+import type { ReactNode } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { RealtimeProvider } from "./context/RealtimeContext";
 import AuthPage from "./pages/AuthPage";
-import OrganizationPage from "./pages/OrganizationPage";
-import BoardsPage from "./pages/BoardsPage";
 import BoardPage from "./pages/BoardPage";
+import BoardsPage from "./pages/BoardsPage";
+import InvitePage from "./pages/InvitePage";
+import OrganizationPage from "./pages/OrganizationPage";
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function ProtectedRoute({ children }: { children: ReactNode }) {
   const { token } = useAuth();
+  const location = useLocation();
+
   if (!token) {
-    return <Navigate to="/signin" replace />;
+    const redirect = encodeURIComponent(`${location.pathname}${location.search}`);
+    return <Navigate to={`/signin?redirect=${redirect}`} replace />;
   }
   return <>{children}</>;
 }
 
-function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
+function PublicOnlyRoute({ children }: { children: ReactNode }) {
   const { token } = useAuth();
   if (token) {
     return <Navigate to="/orgs" replace />;
@@ -22,7 +27,7 @@ function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-export default function App() {
+function AppRoutes() {
   return (
     <Routes>
       <Route
@@ -41,6 +46,16 @@ export default function App() {
           </PublicOnlyRoute>
         }
       />
+      <Route
+        path="/forgot-password"
+        element={
+          <PublicOnlyRoute>
+            <AuthPage mode="forgot" />
+          </PublicOnlyRoute>
+        }
+      />
+      {/* Accessible both logged-in and logged-out */}
+      <Route path="/invite" element={<InvitePage />} />
       <Route
         path="/orgs"
         element={
@@ -67,5 +82,15 @@ export default function App() {
       />
       <Route path="*" element={<Navigate to="/orgs" replace />} />
     </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <RealtimeProvider>
+        <AppRoutes />
+      </RealtimeProvider>
+    </AuthProvider>
   );
 }
