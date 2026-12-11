@@ -1,11 +1,34 @@
 import { WebSocket } from "ws";
-import type { AuthenticatedSocket, ServerToClientMessage } from "./types";
+import type { AuthenticatedSocket, ServerToClientMessage, PresenceUser } from "./types";
 
 
 class RoomManager {
     //boardId -> set of connected sockets viewing that board
     private rooms = new Map<string, Set<AuthenticatedSocket>>();
 
+    //userId -> all active sockets for that user (for global notifications)
+    private userSockets = new Map<string, Set<AuthenticatedSocket>>();
+
+    registerUserSocket(socket: AuthenticatedSocket): void {
+        let sockets = this.userSockets.get(socket.userId);
+        if(!sockets) {
+            sockets = new Set<AuthenticatedSocket>();
+            this.userSockets.set(socket.userId, sockets);
+        }
+        sockets.add(socket);
+    }
+
+    unregisterUserSocket(socket: AuthenticatedSocket): void{
+        const sockets = this.userSockets.get(socket.userId);
+        if(!sockets) {
+            return;
+        }
+
+        sockets.delete(socket);
+        if(sockets.size === 0) {
+            this.userSockets.delete(socket.userId);
+        }
+    }
     
   /**
    * Adds a socket to a board room.
@@ -65,24 +88,41 @@ class RoomManager {
         return results;
     }
 
-    //returns deduplicated list of onoline userIds currently in a board room
-    getOnlineUsers(boardId: string): string[] {
+    //returns deduplicated list of online PresenceUser objects currently in a board room
+    getOnlineUsers(boardId: string): PresenceUser[] {
         const room = this.rooms.get(boardId);
         if(!room){
             return [];
         }
-        const uniqueUserIds = new Set<string>();
+        const uniqueUsers = new Map<string, PresenceUser>();
         for(const client of room) {
-            uniqueUserIds.add(client.userId);
+            if(!uniqueUsers.has(client.user.id)) {
+                uniqueUsers.set(client.user.id, client.user);
+            }
         }
 
-        return Array.from(uniqueUserIds);
+        return Array.from(uniqueUsers.values());
     }
 
     //sends a typed message to a single socket safely
     send(socket: AuthenticatedSocket, message: ServerToClientMessage): void {
         if(socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify(message));
+        }
+    }
+
+    //sends a typed message to every open tab belonging to a specific user
+    sendToUser(userId: string, message: ServerToClientMessage): void {
+        const sockets = this.userSockets.get(userId);
+        if(!sockets) {
+            return;
+        }
+
+        const payload = JSON.stringify(message);
+        for(const client of sockets) {
+            if(client.readyState === WebSocket.OPEN) {
+                client.send(payload);
+            }
         }
     }
 
