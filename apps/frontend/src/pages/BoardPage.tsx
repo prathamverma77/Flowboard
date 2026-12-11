@@ -1,209 +1,172 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import Navbar from "../components/Navbar";
+import {
+  ArrowLeft,
+  Calendar,
+  History,
+  MessageSquare,
+  Plus,
+  Search,
+  Trash2,
+  Wifi,
+} from "lucide-react";
+import ActivityDrawer from "../components/ActivityDrawer";
 import IssueModal from "../components/IssueModal";
+import Navbar, { UserAvatar } from "../components/Navbar";
 import { useAuth } from "../context/AuthContext";
-import { useBoardSocket } from "../hooks/useBoardSocket";
+import { useRealtime } from "../context/RealtimeContext";
 import { apiFetch } from "../lib/api";
-import type { Board, BoardMutationEventType, Issue, Section } from "../types";
+import type {
+  Board,
+  Issue,
+  Label,
+  OrgMember,
+  PresenceUser,
+  Priority,
+  Section,
+} from "../types";
+
+const PRIORITY_BADGE: Record<Priority, string> = {
+  LOW: "bg-slate-100 text-slate-600",
+  MEDIUM: "bg-sky-100 text-sky-700",
+  HIGH: "bg-amber-100 text-amber-800",
+  URGENT: "bg-rose-100 text-rose-700",
+};
 
 export default function BoardPage() {
   const { orgId, boardId } = useParams<{ orgId: string; boardId: string }>();
-  const { token } = useAuth();
+  const { user } = useAuth();
+  const {
+    wsStatus,
+    onlineUsers,
+    joinBoard,
+    leaveBoard,
+    emitDragging,
+    subscribe,
+  } = useRealtime();
 
   const [board, setBoard] = useState<Board | null>(null);
-  const [sections, setSections] = useState<Section[]>([]);
+  const [members, setMembers] = useState<OrgMember[]>([]);
+  const [labels, setLabels] = useState<Label[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Filters
+  const [search, setSearch] = useState("");
+  const [filterPriority, setFilterPriority] = useState("");
+  const [filterAssigneeId, setFilterAssigneeId] = useState("");
+  const [filterLabelId, setFilterLabelId] = useState("");
+
+  // UI state
   const [newSectionTitle, setNewSectionTitle] = useState("");
-  const [newIssueTitles, setNewIssueTitles] = useState<Record<string, string>>({});
-  const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
-  const [editingSectionTitle, setEditingSectionTitle] = useState("");
-
-  const [draggedIssue, setDraggedIssue] = useState<{
-    issueId: string;
-    fromSectionId: string;
-  } | null>(null);
+  const [newIssueTitles, setNewIssueTitles] = useState<Record<string, string>>(
+    {}
+  );
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
-  const [commentEvent, setCommentEvent] = useState<{
-    type: string;
-    data: any;
-    seq: number;
-  } | null>(null);
+  const [activityOpen, setActivityOpen] = useState(false);
 
-  const applyIssueMoved = useCallback(
-    (fromSectionId: string, toSectionId: string, movedIssue: Issue) => {
-      setSections((prev) =>
-        prev.map((sec) => {
-          if (sec.id === fromSectionId && fromSectionId !== toSectionId) {
-            return {
-              ...sec,
-              issues: sec.issues.filter((i) => i.id !== movedIssue.id),
-            };
-          }
-          if (sec.id === toSectionId) {
-            const without = sec.issues.filter((i) => i.id !== movedIssue.id);
-            return { ...sec, issues: [...without, movedIssue] };
-          }
-          return sec;
-        })
+  // Drag state
+  const [draggedIssueId, setDraggedIssueId] = useState<string | null>(null);
+  const [draggedSectionId, setDraggedSectionId] = useState<string | null>(null);
+  const [peerDragging, setPeerDragging] = useState<
+    Record<string, PresenceUser>
+  >({});
+
+  const loadBoard = useCallback(async () => {
+    if (!orgId || !boardId) return;
+    try {
+      const params = new URLSearchParams({ orgId });
+      if (search.trim()) params.set("search", search.trim());
+      if (filterPriority) params.set("priority", filterPriority);
+      if (filterAssigneeId) params.set("assigneeId", filterAssigneeId);
+      if (filterLabelId) params.set("labelId", filterLabelId);
+
+      const data = await apiFetch<{ boards: Board[] }>(
+        `/boards?${params.toString()}`
       );
-    },
-    []
-  );
+      const found = data.boards.find((b) => b.id === boardId) || null;
+      setBoard(found);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load board");
+    } finally {
+      setLoading(false);
+    }
+  }, [boardId, filterAssigneeId, filterLabelId, filterPriority, orgId, search]);
 
-  const handleIncomingWsMutation = useCallback(
-    (type: BoardMutationEventType, data: any) => {
-      switch (type) {
-        case "board:updated":
-          if (data?.title) {
-            setBoard((prev) => (prev ? { ...prev, title: data.title } : prev));
-          }
-          break;
-
-        case "section:created":
-          if (data?.id) {
-            setSections((prev) =>
-              prev.some((s) => s.id === data.id)
-                ? prev
-                : [...prev, { ...data, issues: data.issues || [] }]
-            );
-          }
-          break;
-
-        case "section:updated":
-          if (data?.id) {
-            setSections((prev) =>
-              prev.map((s) => (s.id === data.id ? { ...s, title: data.title } : s))
-            );
-          }
-          break;
-
-        case "section:deleted":
-          if (data?.sectionId) {
-            setSections((prev) => prev.filter((s) => s.id !== data.sectionId));
-          }
-          break;
-
-        case "issue:created":
-          if (data?.id && data?.sectionId) {
-            setSections((prev) =>
-              prev.map((s) =>
-                s.id === data.sectionId && !s.issues.some((i) => i.id === data.id)
-                  ? { ...s, issues: [...s.issues, data] }
-                  : s
-              )
-            );
-          }
-          break;
-
-        case "issue:updated":
-          if (data?.id) {
-            setSections((prev) =>
-              prev.map((s) => ({
-                ...s,
-                issues: s.issues.map((i) => (i.id === data.id ? data : i)),
-              }))
-            );
-          }
-          break;
-
-        case "issue:moved":
-          if (data?.fromSectionId && data?.toSectionId && data?.issue) {
-            applyIssueMoved(data.fromSectionId, data.toSectionId, data.issue);
-          }
-          break;
-
-        case "issue:deleted":
-          if (data?.issueId) {
-            setSections((prev) =>
-              prev.map((s) => ({
-                ...s,
-                issues: s.issues.filter((i) => i.id !== data.issueId),
-              }))
-            );
-            setSelectedIssueId((curr) => (curr === data.issueId ? null : curr));
-          }
-          break;
-
-        case "comment:created":
-        case "comment:updated":
-        case "comment:deleted":
-          setCommentEvent((prev) => ({ type, data, seq: (prev?.seq ?? 0) + 1 }));
-          break;
-      }
-    },
-    [applyIssueMoved]
-  );
-
-  const { status, onlineUsers, wsError, emitBoardEvent } = useBoardSocket({
-    boardId,
-    token,
-    onMutationEvent: handleIncomingWsMutation,
-  });
+  // Load org metadata (members & labels) once
+  useEffect(() => {
+    if (!orgId) return;
+    Promise.all([
+      apiFetch<{ members: OrgMember[] }>(`/organization/${orgId}/members`),
+      apiFetch<{ labels: Label[] }>(`/labels?orgId=${orgId}`),
+    ])
+      .then(([mRes, lRes]) => {
+        setMembers(mRes.members);
+        setLabels(lRes.labels);
+      })
+      .catch(() => {});
+  }, [orgId]);
 
   useEffect(() => {
-    if (!orgId || !boardId) return;
-    let active = true;
-    setLoading(true);
-    setError(null);
+    const timer = window.setTimeout(() => {
+      void loadBoard();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [loadBoard]);
 
-    apiFetch<{ boards: Board[] }>(`/boards?orgId=${orgId}`)
-      .then((res) => {
-        if (!active) return;
-        const found = res.boards.find((b) => b.id === boardId);
-        if (!found) {
-          setError("Board not found");
-          return;
-        }
-        setBoard(found);
-        setSections(found.sections || []);
-      })
-      .catch((err) => {
-        if (active) setError(err.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+  // Join WS board room and react to server-authoritative pushes
+  useEffect(() => {
+    if (!boardId) return;
+    joinBoard(boardId);
+
+    const unsubscribe = subscribe((msg) => {
+      if (msg.type === "user_left") {
+        setPeerDragging((prev) => {
+          const next: Record<string, PresenceUser> = {};
+          for (const [issId, u] of Object.entries(prev)) {
+            if (u.id !== msg.userId) next[issId] = u;
+          }
+          return next;
+        });
+        return;
+      }
+
+      if (msg.type === "issue:dragging" && msg.boardId === boardId) {
+        setPeerDragging((prev) => {
+          const next = { ...prev };
+          if (msg.isDragging) {
+            next[msg.issueId] = msg.user;
+          } else {
+            delete next[msg.issueId];
+          }
+          return next;
+        });
+        return;
+      }
+
+      if ("boardId" in msg && msg.boardId === boardId) {
+        void loadBoard();
+      }
+    });
 
     return () => {
-      active = false;
+      unsubscribe();
+      leaveBoard(boardId);
     };
-  }, [orgId, boardId]);
+  }, [boardId, joinBoard, leaveBoard, loadBoard, subscribe]);
 
-  const handleAddSection = async (e: React.FormEvent) => {
+  const handleAddSection = async (e: FormEvent) => {
     e.preventDefault();
     if (!boardId || !newSectionTitle.trim()) return;
-    setError(null);
     try {
-      const res = await apiFetch<{ section: Section }>("/section", {
+      await apiFetch("/section", {
         method: "POST",
         body: JSON.stringify({ title: newSectionTitle.trim(), boardId }),
       });
-      const created: Section = { ...res.section, issues: [] };
-      setSections((prev) => [...prev, created]);
       setNewSectionTitle("");
-      emitBoardEvent("section:created", created);
-    } catch (err: any) {
-      setError(err.message);
-    }
-  };
-
-  const handleRenameSection = async (sectionId: string) => {
-    if (!editingSectionTitle.trim()) return;
-    try {
-      const res = await apiFetch<{ section: Section }>("/section", {
-        method: "PUT",
-        body: JSON.stringify({ sectionId, title: editingSectionTitle.trim() }),
-      });
-      setSections((prev) =>
-        prev.map((s) => (s.id === sectionId ? { ...s, title: res.section.title } : s))
-      );
-      setEditingSectionId(null);
-      emitBoardEvent("section:updated", res.section);
-    } catch (err: any) {
-      setError(err.message);
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add column");
     }
   };
 
@@ -213,227 +176,433 @@ export default function BoardPage() {
         method: "DELETE",
         body: JSON.stringify({ sectionId }),
       });
-      setSections((prev) => prev.filter((s) => s.id !== sectionId));
-      emitBoardEvent("section:deleted", { sectionId });
-    } catch (err: any) {
-      setError(err.message);
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete column");
     }
   };
 
-  const handleAddIssue = async (e: React.FormEvent, sectionId: string) => {
+  const handleAddIssue = async (e: FormEvent, sectionId: string) => {
     e.preventDefault();
     const title = (newIssueTitles[sectionId] || "").trim();
     if (!boardId || !title) return;
-    setError(null);
     try {
-      const res = await apiFetch<{ issue: Issue }>("/issue", {
+      await apiFetch("/issue", {
         method: "POST",
         body: JSON.stringify({ title, boardId, sectionId }),
       });
-      setSections((prev) =>
-        prev.map((s) =>
-          s.id === sectionId ? { ...s, issues: [...s.issues, res.issue] } : s
-        )
-      );
       setNewIssueTitles((prev) => ({ ...prev, [sectionId]: "" }));
-      emitBoardEvent("issue:created", res.issue);
-    } catch (err: any) {
-      setError(err.message);
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create issue");
     }
   };
 
-  const handleDropOnSection = async (toSectionId: string) => {
-    if (!draggedIssue) return;
-    const { issueId, fromSectionId } = draggedIssue;
-    setDraggedIssue(null);
+  // Drag-and-drop card placement
+  const handleDropIssue = async (toSection: Section, targetIndex?: number) => {
+    if (!draggedIssueId || !board) return;
+    const issueId = draggedIssueId;
+    setDraggedIssueId(null);
+    emitDragging(board.id, issueId, false);
 
-    if (fromSectionId === toSectionId) return;
+    const siblings = toSection.issues.filter((i) => i.id !== issueId);
+    const insertAt =
+      targetIndex === undefined
+        ? siblings.length
+        : Math.min(targetIndex, siblings.length);
+
+    const prevIssueId = insertAt > 0 ? siblings[insertAt - 1]?.id ?? null : null;
+    const nextIssueId =
+      insertAt < siblings.length ? siblings[insertAt]?.id ?? null : null;
 
     try {
-      const res = await apiFetch<{ issue: Issue }>("/issue/move", {
+      await apiFetch("/issue/move", {
         method: "PUT",
-        body: JSON.stringify({ issueId, toSectionId }),
+        body: JSON.stringify({
+          issueId,
+          toSectionId: toSection.id,
+          prevIssueId,
+          nextIssueId,
+        }),
       });
-      applyIssueMoved(fromSectionId, toSectionId, res.issue);
-      emitBoardEvent("issue:moved", {
-        issueId,
-        fromSectionId,
-        toSectionId,
-        issue: res.issue,
-      });
-    } catch (err: any) {
-      setError(err.message);
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to move issue");
     }
   };
 
+  // Drag-and-drop column reordering
+  const handleDropSection = async (targetIndex: number) => {
+    if (!draggedSectionId || !board) return;
+    const sectionId = draggedSectionId;
+    setDraggedSectionId(null);
+
+    const siblings = board.sections.filter((s) => s.id !== sectionId);
+    const prevSectionId =
+      targetIndex > 0 ? siblings[targetIndex - 1]?.id ?? null : null;
+    const nextSectionId =
+      targetIndex < siblings.length ? siblings[targetIndex]?.id ?? null : null;
+
+    try {
+      await apiFetch("/section/reorder", {
+        method: "PUT",
+        body: JSON.stringify({ sectionId, prevSectionId, nextSectionId }),
+      });
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reorder column");
+    }
+  };
+
+  const currentMemberRole = members.find((m) => m.userId === user?.id)?.role;
+  const canAdmin =
+    currentMemberRole === "OWNER" || currentMemberRole === "ADMIN";
+
   return (
-    <div className="min-h-screen">
-      <Navbar />
-      <main className="p-4">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
+    <div className="flex min-h-screen flex-col bg-slate-100">
+      <Navbar subtitle={board?.title || "Board"} />
+
+      {/* Sub-header: Presence, Filters, Activity */}
+      <div className="border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
             <Link
               to={`/orgs/${orgId}/boards`}
-              className="text-xs text-slate-600 hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900"
             >
-              ← Back to Boards
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Boards
             </Link>
-            <h2 className="text-xl font-bold">{board?.title || "Board"}</h2>
+            <span className="text-slate-300">|</span>
+            <h1 className="text-base font-bold text-slate-900">
+              {board?.title || "Loading..."}
+            </h1>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                wsStatus === "connected"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-amber-50 text-amber-700"
+              }`}
+            >
+              <Wifi className="h-3 w-3" />
+              {wsStatus === "connected" ? "Live" : wsStatus}
+            </span>
           </div>
 
-          <div className="text-xs text-slate-600">
-            WS:{" "}
-            <strong
-              className={
-                status === "connected" ? "text-emerald-700" : "text-amber-700"
-              }
-            >
-              {status.toUpperCase()}
-            </strong>{" "}
-            | Online Users: <strong>{onlineUsers.length}</strong>{" "}
-            {onlineUsers.length > 0 && `(${onlineUsers.join(", ")})`}
+          <div className="flex items-center gap-3">
+            {/* Rich Presence Avatar Stack */}
+            <div className="flex items-center -space-x-2">
+              {onlineUsers.map((u) => (
+                <div key={u.id} title={`${u.name || u.email} (online)`}>
+                  <UserAvatar
+                    name={u.name}
+                    email={u.email}
+                    avatarUrl={u.avatarUrl}
+                    size="sm"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {boardId && (
+              <button
+                type="button"
+                onClick={() => setActivityOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <History className="h-3.5 w-3.5" />
+                Activity
+              </button>
+            )}
           </div>
         </div>
 
-        {(error || wsError) && (
-          <p className="mb-3 text-sm text-red-600">{error || wsError}</p>
-        )}
+        {/* Search & Filters */}
+        <div className="mx-auto mt-3 flex max-w-7xl flex-wrap items-center gap-2">
+          <div className="relative min-w-48 max-w-xs flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search issues..."
+              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </div>
 
-        <form onSubmit={handleAddSection} className="mb-4 flex gap-2">
-          <input
-            placeholder="New column title..."
-            value={newSectionTitle}
-            onChange={(e) => setNewSectionTitle(e.target.value)}
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm"
-          />
-          <button
-            type="submit"
-            className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+          <select
+            value={filterPriority}
+            onChange={(e) => setFilterPriority(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
           >
-            Add Column
-          </button>
-        </form>
+            <option value="">All Priorities</option>
+            <option value="URGENT">URGENT</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+          </select>
 
+          <select
+            value={filterAssigneeId}
+            onChange={(e) => setFilterAssigneeId(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Assignees</option>
+            {members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name || m.email}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterLabelId}
+            onChange={(e) => setFilterLabelId(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs"
+          >
+            <option value="">All Labels</option>
+            {labels.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+              </option>
+            ))}
+          </select>
+
+          {(search || filterPriority || filterAssigneeId || filterLabelId) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setFilterPriority("");
+                setFilterAssigneeId("");
+                setFilterLabelId("");
+              }}
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="mx-auto mt-3 w-full max-w-7xl px-4">
+          <div className="rounded-xl bg-rose-50 px-4 py-2 text-xs text-rose-700">
+            {error}
+          </div>
+        </div>
+      )}
+
+      {/* Kanban Columns */}
+      <div className="flex flex-1 gap-4 overflow-x-auto p-4 sm:p-6">
         {loading ? (
           <p className="text-sm text-slate-500">Loading board...</p>
         ) : (
-          <div className="flex items-start gap-4 overflow-x-auto pb-4">
-            {sections.map((section) => (
-              <div
-                key={section.id}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={() => void handleDropOnSection(section.id)}
-                className="w-72 shrink-0 rounded-md border border-slate-200 bg-slate-100 p-3"
-              >
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  {editingSectionId === section.id ? (
-                    <div className="flex flex-1 gap-1">
-                      <input
-                        value={editingSectionTitle}
-                        onChange={(e) => setEditingSectionTitle(e.target.value)}
-                        className="w-full rounded border border-slate-300 bg-white px-2 py-0.5 text-sm"
-                      />
-                      <button
-                        onClick={() => handleRenameSection(section.id)}
-                        className="rounded bg-slate-900 px-2 py-0.5 text-xs text-white"
-                      >
-                        Ok
-                      </button>
-                    </div>
-                  ) : (
-                    <strong
-                      onDoubleClick={() => {
-                        setEditingSectionId(section.id);
-                        setEditingSectionTitle(section.title);
-                      }}
-                      title="Double-click to rename"
-                      className="cursor-pointer text-sm font-semibold"
-                    >
-                      {section.title} ({section.issues.length})
-                    </strong>
-                  )}
-
-                  <button
-                    onClick={() => handleDeleteSection(section.id)}
-                    className="px-1 text-sm text-red-600 hover:bg-red-50"
-                  >
-                    ×
-                  </button>
+          board?.sections.map((section, colIdx) => (
+            <div
+              key={section.id}
+              draggable
+              onDragStart={() => setDraggedSectionId(section.id)}
+              onDragEnd={() => setDraggedSectionId(null)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (draggedSectionId && draggedSectionId !== section.id) {
+                  void handleDropSection(colIdx);
+                } else if (draggedIssueId) {
+                  void handleDropIssue(section);
+                }
+              }}
+              className="flex w-80 shrink-0 flex-col rounded-2xl border border-slate-200/80 bg-slate-200/60 p-3"
+            >
+              <div className="mb-3 flex cursor-grab items-center justify-between px-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-slate-800">
+                    {section.title}
+                  </h2>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+                    {section.issues.length}
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteSection(section.id)}
+                  className="rounded p-1 text-slate-400 hover:bg-white hover:text-rose-600"
+                  title="Delete column"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
-                <div className="mb-3 space-y-2">
-                  {section.issues.map((issue) => (
+              {/* Cards */}
+              <div className="flex-1 space-y-2.5 overflow-y-auto">
+                {section.issues.map((issue: Issue, cardIdx) => {
+                  const dragger = peerDragging[issue.id];
+                  const isOverdue =
+                    issue.dueDate && new Date(issue.dueDate) < new Date();
+
+                  return (
                     <div
                       key={issue.id}
                       draggable
-                      onDragStart={() =>
-                        setDraggedIssue({ issueId: issue.id, fromSectionId: section.id })
-                      }
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        setDraggedIssueId(issue.id);
+                        emitDragging(board.id, issue.id, true);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedIssueId(null);
+                        emitDragging(board.id, issue.id, false);
+                      }}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (draggedIssueId) {
+                          void handleDropIssue(section, cardIdx);
+                        }
+                      }}
                       onClick={() => setSelectedIssueId(issue.id)}
-                      className="cursor-grab rounded border border-slate-300 bg-white p-2.5 shadow-xs hover:border-slate-400"
+                      className="cursor-pointer rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs transition hover:border-indigo-300 hover:shadow-sm"
                     >
-                      <div className="text-sm font-medium">{issue.title}</div>
-                      {issue.description && (
-                        <div className="mt-1 text-xs text-slate-500">
-                          {issue.description}
+                      {dragger && (
+                        <div className="mb-2 inline-flex animate-pulse items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-medium text-indigo-700">
+                          {dragger.name || dragger.email} is moving...
                         </div>
                       )}
+
+                      {/* Labels */}
+                      {issue.labels && issue.labels.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1">
+                          {issue.labels.map((entry) => (
+                            <span
+                              key={entry.labelId}
+                              className="rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+                              style={{ backgroundColor: entry.label.color }}
+                            >
+                              {entry.label.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <p className="text-sm font-medium text-slate-900">
+                        {issue.title}
+                      </p>
+
+                      <div className="mt-3 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                              PRIORITY_BADGE[issue.priority]
+                            }`}
+                          >
+                            {issue.priority}
+                          </span>
+                          {issue.dueDate && (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] ${
+                                isOverdue
+                                  ? "font-semibold text-rose-600"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              <Calendar className="h-3 w-3" />
+                              {new Date(issue.dueDate).toLocaleDateString()}
+                            </span>
+                          )}
+                          {(issue._count?.comments ?? 0) > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                              <MessageSquare className="h-3 w-3" />
+                              {issue._count?.comments}
+                            </span>
+                          )}
+                        </div>
+
+                        {issue.assignee && (
+                          <div
+                            title={`Assigned to ${issue.assignee.name || issue.assignee.email}`}
+                          >
+                            <UserAvatar
+                              name={issue.assignee.name}
+                              email={issue.assignee.email}
+                              avatarUrl={issue.assignee.avatarUrl}
+                              size="xs"
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
-
-                <form
-                  onSubmit={(e) => handleAddIssue(e, section.id)}
-                  className="flex gap-1.5"
-                >
-                  <input
-                    placeholder="Add issue..."
-                    value={newIssueTitles[section.id] || ""}
-                    onChange={(e) =>
-                      setNewIssueTitles((prev) => ({
-                        ...prev,
-                        [section.id]: e.target.value,
-                      }))
-                    }
-                    className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-sm"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-sm font-semibold hover:bg-slate-50"
-                  >
-                    +
-                  </button>
-                </form>
+                  );
+                })}
               </div>
-            ))}
-          </div>
-        )}
-      </main>
 
-      {selectedIssueId && (
+              {/* Add Card Input */}
+              <form
+                onSubmit={(e) => void handleAddIssue(e, section.id)}
+                className="mt-3 flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={newIssueTitles[section.id] || ""}
+                  onChange={(e) =>
+                    setNewIssueTitles((prev) => ({
+                      ...prev,
+                      [section.id]: e.target.value,
+                    }))
+                  }
+                  placeholder="+ Add issue..."
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Add
+                </button>
+              </form>
+            </div>
+          ))
+        )}
+
+        {/* Add Column Card */}
+        <form
+          onSubmit={handleAddSection}
+          className="flex h-fit w-72 shrink-0 flex-col gap-2 rounded-2xl border border-dashed border-slate-300 bg-white/60 p-3"
+        >
+          <input
+            type="text"
+            value={newSectionTitle}
+            onChange={(e) => setNewSectionTitle(e.target.value)}
+            placeholder="New column title..."
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Column
+          </button>
+        </form>
+      </div>
+
+      {selectedIssueId && boardId && (
         <IssueModal
           issueId={selectedIssueId}
-          sections={sections}
-          incomingCommentEvent={commentEvent}
+          boardId={boardId}
+          members={members}
+          orgLabels={labels}
+          canAdminDeleteComment={canAdmin}
           onClose={() => setSelectedIssueId(null)}
-          onIssueUpdated={(updated) => {
-            setSections((prev) =>
-              prev.map((s) => ({
-                ...s,
-                issues: s.issues.map((i) => (i.id === updated.id ? updated : i)),
-              }))
-            );
-          }}
-          onIssueMoved={applyIssueMoved}
-          onIssueDeleted={(deletedId) => {
-            setSections((prev) =>
-              prev.map((s) => ({
-                ...s,
-                issues: s.issues.filter((i) => i.id !== deletedId),
-              }))
-            );
-          }}
-          emitBoardEvent={emitBoardEvent}
+          onChanged={() => void loadBoard()}
+        />
+      )}
+
+      {activityOpen && boardId && (
+        <ActivityDrawer
+          boardId={boardId}
+          onClose={() => setActivityOpen(false)}
         />
       )}
     </div>
