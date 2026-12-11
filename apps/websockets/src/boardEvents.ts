@@ -3,30 +3,22 @@ import { canAccessBoard } from "./auth";
 import { roomManager } from "./roomManager";
 import type {
     AuthenticatedSocket,
-    BoardMutationEventType,
     ClientToServerMessage,
 } from './types'
 
-const MUTATION_EVENTS = new Set<BoardMutationEventType>([
-    "board:updated",
-    "section:created",
-    "section:updated",
-    "section:deleted",
-    "issue:created",
-    "issue:updated",
-    "issue:moved",
-    "issue:deleted",
-    "comment:created",
-    "comment:updated",
-    "comment:deleted",
-]);
 
-function isValidMessage(payload: unknown): payload is ClientToServerMessage {
+function isValidBaseMessage (
+    payload: unknown
+): payload is {type: string; boardId: string} & Record<string, unknown>{
     if(!payload || typeof payload !== "object") {
         return false;
     }
     const msg = payload as Record<string, unknown>;
-    return typeof msg.type === "string" && typeof msg.boardId === "string" && msg.boardId.length > 0;
+    return (
+        typeof msg.type === "string" &&
+        typeof msg.boardId === "string" &&
+        msg.boardId.length > 0
+    );
 }
 
 export async function handleBoardMessage (
@@ -45,7 +37,7 @@ export async function handleBoardMessage (
         return;
     }
 
-    if(!isValidMessage(parsed)) {
+    if(!isValidBaseMessage(parsed)) {
         roomManager.send(socket, {
             type:"error",
             message:"Message must include valid 'type' and 'boardId'",
@@ -80,7 +72,7 @@ export async function handleBoardMessage (
                 {
                     type:"user_joined",
                     boardId: parsed.boardId,
-                    userId: socket.userId,
+                    user: socket.user,
                 },
                 socket
             );
@@ -107,33 +99,77 @@ export async function handleBoardMessage (
     }
 
 
-    // 3 relay kanban mutations
-    if(MUTATION_EVENTS.has(parsed.type)) {
-        // prevent emitting the events to a board the socket hasn't joined authorized
-        if(!socket.joinedBoards.has(parsed.boardId)) {
+    // Require room membership for any board collaboration event below
+    if(!socket.joinedBoards.has(parsed.boardId)) {
+        roomManager.send(socket, {
+            type: "error",
+            message: "Must join board before sending board events",
+        });
+        return;
+    }
+
+    // 3 Ephemeral event: card currently being dragged
+    if(parsed.type === "issue:dragging") {
+        const msg = parsed as Extract<ClientToServerMessage, {type: "issue:dragging"}>;
+        if(
+            typeof msg.issueId !== "string" ||
+            !msg.issueId ||
+            typeof msg.isDragging !== "boolean"
+        ) {
             roomManager.send(socket, {
                 type: "error",
-                message: "Must join board before broadcasting events",
+                message: "issue:dragging requires string 'issueId' and boolean 'isDragging'",
             });
             return;
         }
 
-        //Brodcast to every other client in the room 
+        // Broadcast to every other client in the room
         roomManager.broadcast(
-            parsed.boardId,
+            msg.boardId,
             {
-                type: parsed.type,
-                boardId: parsed.boardId,
-                userId: socket.userId,
-                data: parsed.data,
+                type: "issue:dragging",
+                boardId: msg.boardId,
+                issueId: msg.issueId,
+                isDragging: msg.isDragging,
+                user: socket.user,
             },
             socket
         );
         return;
     }
 
+    // 4 Ephemeral event: teammate typing a comment inside an issue
+    if(parsed.type === "comment:typing") {
+        const msg = parsed as Extract<ClientToServerMessage, {type: "comment:typing"}>;
+        if(
+            typeof msg.issueId !== "string" ||
+            !msg.issueId ||
+            typeof msg.isTyping !== "boolean"
+        ) {
+            roomManager.send(socket, {
+                type: "error",
+                message: "comment:typing requires string 'issueId' and boolean 'isTyping'",
+            });
+            return;
+        }
+
+        roomManager.broadcast(
+            msg.boardId,
+            {
+                type: "comment:typing",
+                boardId: msg.boardId,
+                issueId: msg.issueId,
+                isTyping: msg.isTyping,
+                user: socket.user,
+            },
+            socket
+        );
+        return;
+    }
+
+    // 5 Block client-initiated DB mutation spoofing or unknown events
     roomManager.send(socket, {
         type: "error",
-        message: `Unsupported event type ${String((parsed as {type?: unknown}).type)}`,
+        message: `Unsupported or server-only event type: ${parsed.type}`,
     });
 }
