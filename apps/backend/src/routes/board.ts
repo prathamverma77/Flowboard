@@ -14,6 +14,7 @@ import {
     updateBoardSchema,
 } from "../schemas";
 import { AppError } from "../middleware/errorHandler";
+import { emitBoardEvent } from "../lib/realtime";
 
 const router = Router();
 router.use(authMiddleware);
@@ -138,6 +139,14 @@ router.put("/board", async (req: AuthRequest, res) => {
         where: { id: boardId },
         data: { title },
     });
+
+    void emitBoardEvent({
+        boardId: updated.id,
+        actorUserId: userId,
+        type: "board:updated",
+        data: { board: updated },
+    });
+
     return res.status(200).json({
         message: "Board updated",
         board: updated,

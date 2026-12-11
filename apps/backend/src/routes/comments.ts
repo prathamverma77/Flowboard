@@ -15,6 +15,7 @@ import {
 } from "../schemas";
 import { logActivity } from "../lib/activity";
 import { notifyUser } from "../lib/notifications";
+import { emitBoardEvent } from "../lib/realtime";
 
 const router = Router();
 router.use(authMiddleware);
@@ -34,6 +35,14 @@ async function deleteCommentHandler(userId: string, commentId: unknown, res: Res
     }
 
     await prisma.comment.delete({ where: { id: commentId } });
+
+    void emitBoardEvent({
+        boardId: comment.issue.boardId,
+        actorUserId: userId,
+        type: "comment:deleted",
+        data: { issueId: comment.issueId, commentId },
+    });
+
     return res.status(200).json({ message: "Comment deleted", commentId });
 }
 
@@ -92,6 +101,13 @@ router.post("/comment", async (req: AuthRequest, res) => {
     });
   }
 
+  void emitBoardEvent({
+    boardId: issue.boardId,
+    actorUserId: userId,
+    type: "comment:created",
+    data: { issueId, comment },
+  });
+
   return res.status(201).json({ message: "Comment created", comment });
 });
 
@@ -112,6 +128,13 @@ router.put("/comment", async (req: AuthRequest, res) => {
         include: {
             user: { select: { id: true, email: true, name: true } },
         },
+    });
+
+    void emitBoardEvent({
+        boardId: comment.issue.boardId,
+        actorUserId: userId,
+        type: "comment:updated",
+        data: { issueId: comment.issueId, comment: updated },
     });
 
     return res.status(200).json({ message: "Comment updated", comment: updated });

@@ -30,4 +30,9 @@ export const env = {
     process.env.EMAIL_FROM ||
     (process.env.SMTP_USER ? `FlowBoard <${process.env.SMTP_USER}>` : "FlowBoard <noreply@flowboard.local>"),
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
+  WS_INTERNAL_URL: process.env.WS_INTERNAL_URL || "http://localhost:3002",
+  INTERNAL_WS_SECRET: getRequiredSecret(
+    "INTERNAL_WS_SECRET",
+    "flowboard_internal_ws_secret_dev_123"
+  ),
 };

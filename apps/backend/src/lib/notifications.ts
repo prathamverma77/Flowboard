@@ -1,4 +1,5 @@
 import { prisma, type NotificationType } from "db";
+import { emitUserNotification } from "./realtime";
 
 interface CreateNotificationInput {
     recipientUserId: string;
@@ -22,7 +23,7 @@ export async function notifyUser({
     }
 
     try {
-        await prisma.notification.create({
+        const notification = await prisma.notification.create({
             data: {
                 userId: recipientUserId,
                 type,
@@ -30,6 +31,11 @@ export async function notifyUser({
                 message,
                 link,
             },
+        });
+
+        void emitUserNotification({
+            userId: recipientUserId,
+            notification,
         });
     } catch(err) {
         console.error("Notification creation failed:", err);

@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import { prisma, type Prisma } from "db";
 import { logActivity } from "../lib/activity";
 import { notifyUser } from "../lib/notifications";
+import { emitBoardEvent } from "../lib/realtime";
 import {
   computeFractionalPosition,
   getNextAppendPosition,
@@ -70,8 +71,15 @@ async function deleteIssueHandler(
     throw new AppError(400, "Invalid issueId");
   }
 
-  await requireIssueAccess(userId, issueId);
+  const { issue } = await requireIssueAccess(userId, issueId);
   await prisma.issue.delete({ where: { id: issueId } });
+
+  void emitBoardEvent({
+    boardId: issue.boardId,
+    actorUserId: userId,
+    type: "issue:deleted",
+    data: { issueId, sectionId: issue.sectionId },
+  });
 
   return res.status(200).json({
     message: "Issue deleted successfully",
@@ -145,6 +153,13 @@ router.post("/issue", async (req: AuthRequest, res) => {
       link: `/orgs/${section.board.orgId}/boards/${boardId}`,
     });
   }
+
+  void emitBoardEvent({
+    boardId,
+    actorUserId: userId,
+    type: "issue:created",
+    data: { issue },
+  });
 
   return res.status(201).json({ message: "Issue created", issue });
 });
@@ -291,6 +306,13 @@ router.put("/issue", async (req: AuthRequest, res) => {
     });
   }
 
+  void emitBoardEvent({
+    boardId: existing.boardId,
+    actorUserId: userId,
+    type: "issue:updated",
+    data: { issue: updated },
+  });
+
   return res.status(200).json({ message: "Issue updated", issue: updated });
 });
 
@@ -372,6 +394,17 @@ router.put("/issue/move", async (req: AuthRequest, res) => {
       },
     });
   }
+
+  void emitBoardEvent({
+    boardId: existingIssue.boardId,
+    actorUserId: userId,
+    type: "issue:moved",
+    data: {
+      issue: movedIssue,
+      fromSectionId: existingIssue.sectionId,
+      toSectionId,
+    },
+  });
 
   return res.status(200).json({
     message: "Card moved successfully",

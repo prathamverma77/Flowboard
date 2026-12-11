@@ -17,6 +17,7 @@ import {
   updateSectionSchema,
 } from "../schemas";
 import { AppError } from "../middleware/errorHandler";
+import { emitBoardEvent } from "../lib/realtime";
 
 const router = Router();
 router.use(authMiddleware);
@@ -45,6 +46,13 @@ router.post("/section", async (req: AuthRequest, res) => {
         userId,
         action: "SECTION_CREATED",
         metadata: {title: section.title},
+    });
+
+    void emitBoardEvent({
+        boardId,
+        actorUserId: userId,
+        type: "section:created",
+        data: { section },
     });
     
     return res.status(201).json({
@@ -96,6 +104,14 @@ router.put("/section", async (req: AuthRequest, res) => {
         where: { id: sectionId },
         data: { title },
     });
+
+    void emitBoardEvent({
+        boardId: updated.boardId,
+        actorUserId: userId,
+        type: "section:updated",
+        data: { section: updated },
+    });
+
     return res.status(200).json({
         message: "Section updated",
         section: updated,
@@ -144,6 +160,13 @@ router.put("/section/reorder", async (req: AuthRequest, res) => {
     data: { position: newPosition },
   });
 
+  void emitBoardEvent({
+    boardId: updated.boardId,
+    actorUserId: userId,
+    type: "section:reordered",
+    data: { section: updated },
+  });
+
   return res.status(200).json({ message: "Section reordered", section: updated });
 });
 
@@ -161,6 +184,13 @@ router.delete("/section", async (req: AuthRequest, res) => {
     userId,
     action: "SECTION_DELETED",
     metadata: { title: section.title },
+  });
+
+  void emitBoardEvent({
+    boardId: section.boardId,
+    actorUserId: userId,
+    type: "section:deleted",
+    data: { sectionId },
   });
 
   return res.status(200).json({ message: "Section deleted" });
