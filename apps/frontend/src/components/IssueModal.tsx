@@ -1,336 +1,558 @@
-import React, { useEffect, useState } from "react";
-import { apiFetch } from "../lib/api";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Calendar, Check, Pencil, Trash2, X } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
-import type { BoardMutationEventType, Comment, Issue, Section } from "../types";
+import { useRealtime } from "../context/RealtimeContext";
+import { apiFetch } from "../lib/api";
+import type {
+  Comment,
+  Issue,
+  Label,
+  OrgMember,
+  PresenceUser,
+  Priority,
+} from "../types";
+import { formatActivityMessage } from "./ActivityDrawer";
+import { UserAvatar } from "./Navbar";
 
 interface IssueModalProps {
   issueId: string;
-  sections: Section[];
-  incomingCommentEvent: { type: string; data: any; seq: number } | null;
+  boardId: string;
+  members: OrgMember[];
+  orgLabels: Label[];
+  canAdminDeleteComment: boolean;
   onClose: () => void;
-  onIssueUpdated: (updated: Issue) => void;
-  onIssueMoved: (fromSectionId: string, toSectionId: string, moved: Issue) => void;
-  onIssueDeleted: (issueId: string) => void;
-  emitBoardEvent: (type: BoardMutationEventType, data: unknown) => void;
+  onChanged: () => void;
 }
+
+const PRIORITIES: Priority[] = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 
 export default function IssueModal({
   issueId,
-  sections,
-  incomingCommentEvent,
+  boardId,
+  members,
+  orgLabels,
+  canAdminDeleteComment,
   onClose,
-  onIssueUpdated,
-  onIssueMoved,
-  onIssueDeleted,
-  emitBoardEvent,
+  onChanged,
 }: IssueModalProps) {
   const { user } = useAuth();
+  const { subscribe, emitTyping } = useRealtime();
+
   const [issue, setIssue] = useState<Issue | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Editable fields
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [comments, setComments] = useState<Comment[]>([]);
+  const [priority, setPriority] = useState<Priority>("MEDIUM");
+  const [dueDate, setDueDate] = useState("");
+  const [assigneeId, setAssigneeId] = useState<string>("");
+  const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
+
+  // Comments & typing state
   const [newComment, setNewComment] = useState("");
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-  const [editingContent, setEditingContent] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [editingCommentText, setEditingCommentText] = useState("");
+  const [typingUsers, setTypingUsers] = useState<Record<string, PresenceUser>>({});
+  const typingTimerRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    apiFetch<{ issue: Issue }>(`/issue/${issueId}`)
-      .then((res) => {
-        if (!active) return;
-        setIssue(res.issue);
-        setTitle(res.issue.title);
-        setDescription(res.issue.description || "");
-        setComments(res.issue.comments || []);
-      })
-      .catch((err) => {
-        if (active) setError(err.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+  const loadIssue = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ issue: Issue }>(`/issue/${issueId}`);
+      setIssue(data.issue);
+      setTitle(data.issue.title);
+      setDescription(data.issue.description || "");
+      setPriority(data.issue.priority);
+      setDueDate(data.issue.dueDate ? data.issue.dueDate.slice(0, 10) : "");
+      setAssigneeId(data.issue.assigneeId || "");
+      setSelectedLabelIds(
+        (data.issue.labels || []).map((entry) => entry.labelId)
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load issue");
+    } finally {
+      setLoading(false);
+    }
   }, [issueId]);
 
   useEffect(() => {
-    if (!incomingCommentEvent) return;
-    const { type, data } = incomingCommentEvent;
-    if (data?.issueId !== issueId) return;
+    void loadIssue();
+  }, [loadIssue]);
 
-    if (type === "comment:created" && data.comment) {
-      setComments((prev) =>
-        prev.some((c) => c.id === data.comment.id) ? prev : [...prev, data.comment]
-      );
-    } else if (type === "comment:updated" && data.comment) {
-      setComments((prev) =>
-        prev.map((c) => (c.id === data.comment.id ? data.comment : c))
-      );
-    } else if (type === "comment:deleted" && data.commentId) {
-      setComments((prev) => prev.filter((c) => c.id !== data.commentId));
-    }
-  }, [incomingCommentEvent, issueId]);
+  // Listen for live comment updates, issue edits, and typing indicators
+  useEffect(() => {
+    return subscribe((msg) => {
+      if (msg.type === "comment:typing" && msg.issueId === issueId) {
+        setTypingUsers((prev) => {
+          const next = { ...prev };
+          if (msg.isTyping) {
+            next[msg.user.id] = msg.user;
+          } else {
+            delete next[msg.user.id];
+          }
+          return next;
+        });
+        return;
+      }
 
-  const handleSaveIssue = async (e: React.FormEvent) => {
+      if (msg.type === "user_left") {
+        setTypingUsers((prev) => {
+          if (!prev[msg.userId]) return prev;
+          const next = { ...prev };
+          delete next[msg.userId];
+          return next;
+        });
+        return;
+      }
+
+      if (
+        (msg.type === "comment:created" ||
+          msg.type === "comment:updated" ||
+          msg.type === "comment:deleted") &&
+        msg.data?.issueId === issueId
+      ) {
+        void loadIssue();
+        return;
+      }
+
+      if (msg.type === "issue:updated" && msg.data?.issue?.id === issueId) {
+        void loadIssue();
+      }
+    });
+  }, [issueId, loadIssue, subscribe]);
+
+  // Stop typing signal on unmount
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      emitTyping(boardId, issueId, false);
+    };
+  }, [boardId, emitTyping, issueId]);
+
+  const handleSaveIssue = async (e: FormEvent) => {
     e.preventDefault();
-    if (!issue || !title.trim()) return;
+    if (!title.trim()) return;
+    setSaving(true);
     setError(null);
+
     try {
-      const res = await apiFetch<{ issue: Issue }>("/issue", {
+      await apiFetch("/issue", {
         method: "PUT",
         body: JSON.stringify({
-          issueId: issue.id,
+          issueId,
           title: title.trim(),
-          description,
+          description: description.trim() ? description.trim() : null,
+          priority,
+          dueDate: dueDate
+            ? new Date(`${dueDate}T12:00:00.000Z`).toISOString()
+            : null,
+          assigneeId: assigneeId || null,
+          labelIds: selectedLabelIds,
         }),
       });
-      setIssue(res.issue);
-      onIssueUpdated(res.issue);
-      emitBoardEvent("issue:updated", res.issue);
-    } catch (err: any) {
-      setError(err.message);
-    }
-  };
-
-  const handleMoveSection = async (toSectionId: string) => {
-    if (!issue || toSectionId === issue.sectionId) return;
-    const fromSectionId = issue.sectionId;
-    try {
-      const res = await apiFetch<{ issue: Issue }>("/issue/move", {
-        method: "PUT",
-        body: JSON.stringify({ issueId: issue.id, toSectionId }),
-      });
-      setIssue(res.issue);
-      onIssueMoved(fromSectionId, toSectionId, res.issue);
-      emitBoardEvent("issue:moved", {
-        issueId: issue.id,
-        fromSectionId,
-        toSectionId,
-        issue: res.issue,
-      });
-    } catch (err: any) {
-      setError(err.message);
+      await loadIssue();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save issue");
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleDeleteIssue = async () => {
-    if (!issue) return;
     try {
-      await apiFetch(`/issue/${issue.id}`, { method: "DELETE" });
-      onIssueDeleted(issue.id);
-      emitBoardEvent("issue:deleted", { issueId: issue.id });
+      await apiFetch(`/issue/${issueId}`, { method: "DELETE" });
+      onChanged();
       onClose();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete issue");
     }
   };
 
-  const handleAddComment = async (e: React.FormEvent) => {
+  const toggleLabel = (labelId: string) => {
+    setSelectedLabelIds((prev) =>
+      prev.includes(labelId)
+        ? prev.filter((id) => id !== labelId)
+        : [...prev, labelId]
+    );
+  };
+
+  const handleCommentInput = (value: string) => {
+    setNewComment(value);
+    emitTyping(boardId, issueId, value.trim().length > 0);
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = window.setTimeout(() => {
+      emitTyping(boardId, issueId, false);
+    }, 2000);
+  };
+
+  const handleAddComment = async (e: FormEvent) => {
     e.preventDefault();
     if (!newComment.trim()) return;
-    setError(null);
     try {
-      const res = await apiFetch<{ comment: Comment }>("/comment", {
+      await apiFetch("/comment", {
         method: "POST",
         body: JSON.stringify({ issueId, content: newComment.trim() }),
       });
-      setComments((prev) => [...prev, res.comment]);
       setNewComment("");
-      emitBoardEvent("comment:created", { issueId, comment: res.comment });
-    } catch (err: any) {
-      setError(err.message);
+      emitTyping(boardId, issueId, false);
+      await loadIssue();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to post comment");
     }
   };
 
   const handleSaveCommentEdit = async (commentId: string) => {
-    if (!editingContent.trim()) return;
+    if (!editingCommentText.trim()) return;
     try {
-      const res = await apiFetch<{ comment: Comment }>("/comment", {
+      await apiFetch("/comment", {
         method: "PUT",
-        body: JSON.stringify({ commentId, content: editingContent.trim() }),
+        body: JSON.stringify({
+          commentId,
+          content: editingCommentText.trim(),
+        }),
       });
-      setComments((prev) =>
-        prev.map((c) => (c.id === commentId ? res.comment : c))
-      );
       setEditingCommentId(null);
-      setEditingContent("");
-      emitBoardEvent("comment:updated", { issueId, comment: res.comment });
-    } catch (err: any) {
-      setError(err.message);
+      setEditingCommentText("");
+      await loadIssue();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update comment");
     }
   };
 
   const handleDeleteComment = async (commentId: string) => {
     try {
       await apiFetch(`/comment/${commentId}`, { method: "DELETE" });
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-      emitBoardEvent("comment:deleted", { issueId, commentId });
-    } catch (err: any) {
-      setError(err.message);
+      await loadIssue();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete comment");
     }
   };
 
+  const activeTypers = Object.values(typingUsers);
+
   return (
     <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
     >
       <div
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-white p-5 shadow-lg"
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-semibold">Issue Details</h3>
-          <button
-            onClick={onClose}
-            className="rounded border border-slate-300 px-2.5 py-1 text-sm hover:bg-slate-100"
-          >
-            Close
-          </button>
+        {/* Modal Header */}
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-600">
+            ISSUE #{issueId.slice(-6).toUpperCase()}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleDeleteIssue()}
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
+        <div className="flex-1 overflow-y-auto p-6">
+          {loading ? (
+            <p className="text-sm text-slate-500">Loading issue details...</p>
+          ) : (
+            <div className="space-y-6">
+              {error && (
+                <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {error}
+                </div>
+              )}
 
-        {loading || !issue ? (
-          <p className="text-sm text-slate-500">Loading issue...</p>
-        ) : (
-          <>
-            <form onSubmit={handleSaveIssue} className="space-y-3">
-              <div>
-                <label className="mb-1 block text-sm font-medium">Title</label>
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
-                />
-              </div>
+              {/* Edit Form */}
+              <form onSubmit={handleSaveIssue} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600">
+                    Title
+                  </label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium focus:border-indigo-500 focus:outline-none"
+                    required
+                  />
+                </div>
 
-              <div>
-                <label className="mb-1 block text-sm font-medium">Description</label>
-                <textarea
-                  rows={3}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600">
+                    Description
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    placeholder="Add context, acceptance criteria, or notes..."
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
 
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">Column:</label>
-                <select
-                  value={issue.sectionId}
-                  onChange={(e) => handleMoveSection(e.target.value)}
-                  className="rounded border border-slate-300 px-2 py-1 text-sm"
-                >
-                  {sections.map((sec) => (
-                    <option key={sec.id} value={sec.id}>
-                      {sec.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <button
-                  type="submit"
-                  className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
-                >
-                  Save Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteIssue}
-                  className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-600 hover:bg-red-50"
-                >
-                  Delete Issue
-                </button>
-              </div>
-            </form>
-
-            <hr className="my-5 border-slate-200" />
-
-            <h4 className="mb-3 text-sm font-semibold">
-              Comments ({comments.length})
-            </h4>
-
-            <div className="mb-3 space-y-2">
-              {comments.map((c) => (
-                <div
-                  key={c.id}
-                  className="rounded border border-slate-200 bg-slate-50 p-2.5 text-sm"
-                >
-                  <div className="mb-1 text-xs font-medium text-slate-500">
-                    {c.user?.email || c.userId}
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">
+                      Priority
+                    </label>
+                    <select
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value as Priority)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    >
+                      {PRIORITIES.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {editingCommentId === c.id ? (
-                    <div className="flex gap-2">
-                      <input
-                        value={editingContent}
-                        onChange={(e) => setEditingContent(e.target.value)}
-                        className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm"
-                      />
-                      <button
-                        onClick={() => handleSaveCommentEdit(c.id)}
-                        className="rounded bg-slate-900 px-2.5 py-1 text-xs text-white"
-                      >
-                        Save
-                      </button>
-                      <button
-                        onClick={() => setEditingCommentId(null)}
-                        className="rounded border border-slate-300 px-2 py-1 text-xs"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-start justify-between gap-2">
-                      <span>{c.content}</span>
-                      {user?.id === c.userId && (
-                        <div className="flex shrink-0 gap-2 text-xs">
-                          <button
-                            onClick={() => {
-                              setEditingCommentId(c.id);
-                              setEditingContent(c.content);
-                            }}
-                            className="text-slate-600 hover:underline"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            onClick={() => handleDeleteComment(c.id)}
-                            className="text-red-600 hover:underline"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">
+                      Assignee
+                    </label>
+                    <select
+                      value={assigneeId}
+                      onChange={(e) => setAssigneeId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="">Unassigned</option>
+                      {members.map((m) => (
+                        <option key={m.userId} value={m.userId}>
+                          {m.name || m.email}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-            <form onSubmit={handleAddComment} className="flex gap-2">
-              <input
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
-                placeholder="Write a comment..."
-                className="flex-1 rounded border border-slate-300 px-3 py-1.5 text-sm"
-              />
-              <button
-                type="submit"
-                className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
-              >
-                Post
-              </button>
-            </form>
-          </>
-        )}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">
+                      Due Date
+                    </label>
+                    <div className="relative mt-1">
+                      <Calendar className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+                      <input
+                        type="date"
+                        value={dueDate}
+                        onChange={(e) => setDueDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Labels selector */}
+                {orgLabels.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600">
+                      Labels
+                    </label>
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      {orgLabels.map((lbl) => {
+                        const active = selectedLabelIds.includes(lbl.id);
+                        return (
+                          <button
+                            key={lbl.id}
+                            type="button"
+                            onClick={() => toggleLabel(lbl.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
+                              active
+                                ? "border-slate-900 bg-slate-900 text-white"
+                                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: lbl.color }}
+                            />
+                            {lbl.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-slate-400">
+                    {issue?.reporter
+                      ? `Reported by ${issue.reporter.name || issue.reporter.email}`
+                      : ""}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {saving ? "Saving..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+
+              {/* Comments Section */}
+              <div className="border-t border-slate-200 pt-5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Comments ({issue?.comments?.length || 0})
+                </h3>
+
+                <div className="mt-3 space-y-3">
+                  {(issue?.comments || []).map((c: Comment) => {
+                    const isAuthor = c.userId === user?.id;
+                    const canDelete = isAuthor || canAdminDeleteComment;
+                    const isEditing = editingCommentId === c.id;
+
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <UserAvatar
+                              name={c.user?.name}
+                              email={c.user?.email || "?"}
+                              avatarUrl={c.user?.avatarUrl}
+                              size="xs"
+                            />
+                            <span className="text-xs font-semibold text-slate-800">
+                              {c.user?.name || c.user?.email || "User"}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              {new Date(c.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {isAuthor && !isEditing && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCommentId(c.id);
+                                  setEditingCommentText(c.content);
+                                }}
+                                className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                                title="Edit comment"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteComment(c.id)}
+                                className="rounded p-1 text-slate-400 hover:bg-white hover:text-rose-600"
+                                title="Delete comment"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isEditing ? (
+                          <div className="mt-2 flex gap-2">
+                            <input
+                              type="text"
+                              value={editingCommentText}
+                              onChange={(e) =>
+                                setEditingCommentText(e.target.value)
+                              }
+                              className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveCommentEdit(c.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingCommentId(null)}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="mt-1.5 text-sm text-slate-700">
+                            {c.content}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {activeTypers.length > 0 && (
+                  <p className="mt-2 text-xs italic text-indigo-600">
+                    {activeTypers
+                      .map((u) => u.name || u.email)
+                      .join(", ")}{" "}
+                    {activeTypers.length === 1 ? "is" : "are"} typing...
+                  </p>
+                )}
+
+                <form onSubmit={handleAddComment} className="mt-3 flex gap-2">
+                  <input
+                    type="text"
+                    value={newComment}
+                    onChange={(e) => handleCommentInput(e.target.value)}
+                    placeholder="Write a comment..."
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    Comment
+                  </button>
+                </form>
+              </div>
+
+              {/* Issue Activity Timeline */}
+              {issue?.activities && issue.activities.length > 0 && (
+                <div className="border-t border-slate-200 pt-5">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    History
+                  </h3>
+                  <div className="mt-2.5 space-y-2">
+                    {issue.activities.map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between text-xs text-slate-500"
+                      >
+                        <span>{formatActivityMessage(a)}</span>
+                        <span className="shrink-0 text-[11px] text-slate-400">
+                          {new Date(a.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
