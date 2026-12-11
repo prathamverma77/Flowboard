@@ -1,271 +1,544 @@
-import React, {useEffect, useState} from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import Navbar from "../components/Navbar";
-import { apiFetch } from "../lib/api";
+import {
+  ArrowRight,
+  Building2,
+  Crown,
+  Mail,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  UserMinus,
+  Users,
+} from "lucide-react";
+import Navbar, { UserAvatar } from "../components/Navbar";
 import { useAuth } from "../context/AuthContext";
-import type { Organization } from "../types";
+import { apiFetch } from "../lib/api";
+import type { Invitation, Organization, OrgMember, Role } from "../types";
 
 export default function OrganizationPage() {
-    const {user} = useAuth();
-    const [orgs, setOrgs] = useState<Organization[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const { user } = useAuth();
+  const [orgs, setOrgs] = useState<Organization[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
-    const [name, setName] = useState("");
-    const [description, setDescription] = useState("");
-    const [acceptOrgId, setAcceptOrgId] = useState("");
-    const [inviteEmails, setInviteEmails] = useState<Record<string, string>>({});
+  // Create org form
+  const [orgName, setOrgName] = useState("");
+  const [orgDesc, setOrgDesc] = useState("");
 
-    const loadOrgs = async() =>{
-        setLoading(true);
-        setError(null);
-        try {
-            const res = await apiFetch<{organizations: Organization[]}>("/organizations");
-            setOrgs(res.organizations);
-        } catch(err: any) {
-            setError(err.message);
-        } finally {
-            setLoading(false);
-        }
-    };
+  // Selected org for Team & Invites panel
+  const [selectedOrg, setSelectedOrg] = useState<Organization | null>(null);
+  const [members, setMembers] = useState<OrgMember[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"ADMIN" | "MEMBER">("MEMBER");
 
-    useEffect(() => {
-        void loadOrgs();
-    }, []);
+  const loadOrgs = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ organizations: Organization[] }>(
+        "/organizations"
+      );
+      setOrgs(data.organizations);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load organizations"
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-    const handleCreateOrg = async(e: React.FormEvent) => {
-        e.preventDefault();
-        if(!name.trim())return;
-        setError(null);
-        setStatusMsg(null);
-        
-        try {
-            await apiFetch("/organization", {
-                method: "POST",
-                body: JSON.stringify({
-                    name: name.trim(),
-                    description: description.trim() || undefined,
-                }),
-            });
-            setName("");
-            setDescription("");
-            await loadOrgs();
-        } catch(err: any) {
-            setError(err.message);
-        }
-    };
+  useEffect(() => {
+    void loadOrgs();
+  }, [loadOrgs]);
 
-    const handleDeleteOrg = async(orgId: string) => {
-        setError(null);
-        try {
-            await apiFetch("/organization", {
-                method: "DELETE",
-                body: JSON.stringify({orgId}),
-            });
-            setOrgs((prev) => prev.filter((o) => o.id !== orgId));
-        } catch(err: any) {
-            setError(err.message);
-        }
-    };
-
-    const handleLeaveOrg = async (orgId: string) => {
-    if (!user) return;
+  const loadTeamDetails = useCallback(async (org: Organization) => {
+    setSelectedOrg(org);
     setError(null);
     try {
-      await apiFetch("/membership", {
-        method: "DELETE",
-        body: JSON.stringify({ userId: user.id, orgId }),
+      const membersRes = await apiFetch<{ members: OrgMember[] }>(
+        `/organization/${org.id}/members`
+      );
+      setMembers(membersRes.members);
+
+      if (org.role === "OWNER" || org.role === "ADMIN") {
+        const invRes = await apiFetch<{ invitations: Invitation[] }>(
+          `/invitations?orgId=${org.id}`
+        );
+        setInvitations(invRes.invitations);
+      } else {
+        setInvitations([]);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load team details"
+      );
+    }
+  }, []);
+
+  const handleCreateOrg = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!orgName.trim()) return;
+    setError(null);
+    try {
+      await apiFetch("/organization", {
+        method: "POST",
+        body: JSON.stringify({
+          name: orgName.trim(),
+          ...(orgDesc.trim() ? { description: orgDesc.trim() } : {}),
+        }),
       });
-      setOrgs((prev) => prev.filter((o) => o.id !== orgId));
-    } catch (err: any) {
-      setError(err.message);
+      setOrgName("");
+      setOrgDesc("");
+      setToast("Workspace created.");
+      await loadOrgs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create workspace");
     }
   };
 
-  const handleInvite = async (e: React.FormEvent, orgId: string) => {
+  const handleDeleteOrg = async (orgId: string) => {
+    try {
+      await apiFetch("/organization", {
+        method: "DELETE",
+        body: JSON.stringify({ orgId }),
+      });
+      if (selectedOrg?.id === orgId) setSelectedOrg(null);
+      await loadOrgs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete workspace");
+    }
+  };
+
+  const handleSendInvite = async (e: FormEvent) => {
     e.preventDefault();
-    const email = (inviteEmails[orgId] || "").trim();
-    if (!email) return;
+    if (!selectedOrg || !inviteEmail.trim()) return;
     setError(null);
-    setStatusMsg(null);
     try {
       await apiFetch("/invite", {
         method: "POST",
-        body: JSON.stringify({ email, orgId }),
+        body: JSON.stringify({
+          orgId: selectedOrg.id,
+          email: inviteEmail.trim(),
+          role: inviteRole,
+        }),
       });
-      setInviteEmails((prev) => ({ ...prev, [orgId]: "" }));
-      setStatusMsg(`Invited ${email} to organization`);
-      await loadOrgs();
-    } catch (err: any) {
-      setError(err.message);
+      setToast(`Invitation email sent to ${inviteEmail.trim()}`);
+      setInviteEmail("");
+      await loadTeamDetails(selectedOrg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send invitation");
     }
   };
 
-  const handleAcceptInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!acceptOrgId.trim()) return;
-    setError(null);
-    setStatusMsg(null);
+  const handleRevokeInvite = async (inviteId: string) => {
+    if (!selectedOrg) return;
     try {
-      await apiFetch("/accept", {
-        method: "POST",
-        body: JSON.stringify({ orgId: acceptOrgId.trim() }),
-      });
-      setAcceptOrgId("");
-      setStatusMsg("Joined organization!");
-      await loadOrgs();
-    } catch (err: any) {
-      setError(err.message);
+      await apiFetch(`/invite/${inviteId}`, { method: "DELETE" });
+      await loadTeamDetails(selectedOrg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to revoke invite");
     }
+  };
+
+  const handleRoleChange = async (
+    targetUserId: string,
+    role: "ADMIN" | "MEMBER"
+  ) => {
+    if (!selectedOrg) return;
+    try {
+      await apiFetch("/membership/role", {
+        method: "PATCH",
+        body: JSON.stringify({
+          orgId: selectedOrg.id,
+          userId: targetUserId,
+          role,
+        }),
+      });
+      await loadTeamDetails(selectedOrg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update role");
+    }
+  };
+
+  const handleTransferOwnership = async (newOwnerId: string) => {
+    if (!selectedOrg) return;
+    try {
+      await apiFetch("/organization/transfer-ownership", {
+        method: "POST",
+        body: JSON.stringify({ orgId: selectedOrg.id, newOwnerId }),
+      });
+      setToast("Ownership transferred.");
+      await loadOrgs();
+      await loadTeamDetails({ ...selectedOrg, role: "ADMIN" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Transfer failed");
+    }
+  };
+
+  const handleRemoveMember = async (targetUserId: string) => {
+    if (!selectedOrg) return;
+    try {
+      await apiFetch("/membership", {
+        method: "DELETE",
+        body: JSON.stringify({ orgId: selectedOrg.id, userId: targetUserId }),
+      });
+      if (targetUserId === user?.id) {
+        setSelectedOrg(null);
+        await loadOrgs();
+      } else {
+        await loadTeamDetails(selectedOrg);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove member");
+    }
+  };
+
+  const roleBadgeColor = (role: Role) => {
+    if (role === "OWNER") return "bg-amber-100 text-amber-800";
+    if (role === "ADMIN") return "bg-indigo-100 text-indigo-800";
+    return "bg-slate-100 text-slate-700";
   };
 
   return (
-    <div className="min-h-screen">
-      <Navbar />
-      <main className="mx-auto max-w-4xl px-4 py-6">
-        <h2 className="mb-4 text-xl font-bold">Your Organizations</h2>
+    <div className="min-h-screen bg-slate-50">
+      <Navbar subtitle="Workspaces" />
 
-        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
-        {statusMsg && <p className="mb-3 text-sm text-emerald-700">{statusMsg}</p>}
-
-        <div className="mb-6 grid gap-4 md:grid-cols-2">
-          <form
-            onSubmit={handleCreateOrg}
-            className="space-y-2.5 rounded border border-slate-200 bg-white p-4"
-          >
-            <h4 className="font-semibold">Create Organization</h4>
-            <input
-              placeholder="Organization name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
-            />
-            <input
-              placeholder="Description (optional)"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
-            />
-            <button
-              type="submit"
-              className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
-            >
-              Create
-            </button>
-          </form>
-
-          <form
-            onSubmit={handleAcceptInvite}
-            className="space-y-2.5 rounded border border-slate-200 bg-white p-4"
-          >
-            <h4 className="font-semibold">Join Organization by ID</h4>
-            <input
-              placeholder="Organization ID"
-              value={acceptOrgId}
-              onChange={(e) => setAcceptOrgId(e.target.value)}
-              required
-              className="w-full rounded border border-slate-300 px-3 py-1.5 text-sm"
-            />
-            <button
-              type="submit"
-              className="rounded bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
-            >
-              Accept / Join
-            </button>
-          </form>
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">
+              Your Organizations
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Create workspaces, manage team roles, and open project boards.
+            </p>
+          </div>
         </div>
 
-        {loading ? (
-          <p className="text-sm text-slate-500">Loading organizations...</p>
-        ) : orgs.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            No organizations yet. Create one above!
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {orgs.map((org) => (
-              <div
-                key={org.id}
-                className="rounded border border-slate-200 bg-white p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Link
-                        to={`/orgs/${org.id}/boards`}
-                        className="text-lg font-semibold text-slate-900 hover:underline"
-                      >
-                        {org.name}
-                      </Link>
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                        {org.role}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-xs text-slate-500">
-                      ID: <code>{org.id}</code> | Boards: {org._count?.boards ?? 0} |
-                      Members: {org._count?.memberships ?? 0}
-                    </div>
-                    {org.description && (
-                      <p className="mt-2 text-sm text-slate-700">{org.description}</p>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Link
-                      to={`/orgs/${org.id}/boards`}
-                      className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
-                    >
-                      Open Boards
-                    </Link>
-                    {org.role === "OWNER" ? (
-                      <button
-                        onClick={() => handleDeleteOrg(org.id)}
-                        className="rounded border border-red-300 px-3 py-1 text-sm text-red-600 hover:bg-red-50"
-                      >
-                        Delete Org
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleLeaveOrg(org.id)}
-                        className="rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100"
-                      >
-                        Leave
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {(org.role === "OWNER" || org.role === "ADMIN") && (
-                  <form
-                    onSubmit={(e) => handleInvite(e, org.id)}
-                    className="mt-3 flex gap-2 border-t border-slate-100 pt-3"
-                  >
-                    <input
-                      type="email"
-                      placeholder="Invite user by email..."
-                      value={inviteEmails[org.id] || ""}
-                      onChange={(e) =>
-                        setInviteEmails((prev) => ({
-                          ...prev,
-                          [org.id]: e.target.value,
-                        }))
-                      }
-                      className="flex-1 rounded border border-slate-300 px-3 py-1 text-sm"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded bg-slate-900 px-3 py-1 text-sm text-white hover:bg-slate-800"
-                    >
-                      Invite
-                    </button>
-                  </form>
-                )}
-              </div>
-            ))}
+        {toast && (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+            {toast}
           </div>
         )}
+        {error && (
+          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {/* Create Organization Bar */}
+        <form
+          onSubmit={handleCreateOrg}
+          className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row"
+        >
+          <input
+            type="text"
+            value={orgName}
+            onChange={(e) => setOrgName(e.target.value)}
+            placeholder="New organization name (e.g. Acme Engineering)"
+            required
+            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+          />
+          <input
+            type="text"
+            value={orgDesc}
+            onChange={(e) => setOrgDesc(e.target.value)}
+            placeholder="Short description (optional)"
+            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            Create Workspace
+          </button>
+        </form>
+
+        <div className="mt-8 grid gap-6 lg:grid-cols-12">
+          {/* Organizations List */}
+          <div
+            className={`${selectedOrg ? "lg:col-span-6" : "lg:col-span-12"} space-y-4`}
+          >
+            {loading ? (
+              <p className="text-sm text-slate-500">Loading workspaces...</p>
+            ) : orgs.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+                <Building2 className="mx-auto h-8 w-8 text-slate-300" />
+                <p className="mt-2 text-sm font-medium text-slate-700">
+                  No organizations yet
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Create your first workspace above or accept an email invite.
+                </p>
+              </div>
+            ) : (
+              <div
+                className={`grid gap-4 ${
+                  selectedOrg ? "grid-cols-1" : "sm:grid-cols-2 lg:grid-cols-3"
+                }`}
+              >
+                {orgs.map((org) => (
+                  <div
+                    key={org.id}
+                    className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-xs transition ${
+                      selectedOrg?.id === org.id
+                        ? "border-indigo-500 ring-2 ring-indigo-100"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="text-base font-semibold text-slate-900">
+                          {org.name}
+                        </h2>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${roleBadgeColor(
+                            org.role
+                          )}`}
+                        >
+                          {org.role}
+                        </span>
+                      </div>
+                      {org.description && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          {org.description}
+                        </p>
+                      )}
+                      <div className="mt-3 flex items-center gap-4 text-xs text-slate-500">
+                        <span>{org._count?.boards ?? 0} boards</span>
+                        <span>{org._count?.memberships ?? 1} members</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void loadTeamDetails(org)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Users className="h-3.5 w-3.5" />
+                          Team
+                        </button>
+                        {org.role === "OWNER" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteOrg(org.id)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="Delete Organization"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <Link
+                        to={`/orgs/${org.id}/boards`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        Open Boards
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Team & Invitations Management Panel */}
+          {selectedOrg && (
+            <div className="lg:col-span-6">
+              <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">
+                      {selectedOrg.name} — Team
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Manage members and tokenized email invitations.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOrg(null)}
+                    className="text-xs text-slate-400 hover:text-slate-700"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                {/* Invite Form (OWNER / ADMIN) */}
+                {(selectedOrg.role === "OWNER" ||
+                  selectedOrg.role === "ADMIN") && (
+                  <form onSubmit={handleSendInvite} className="space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Invite Teammate via Email
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="email"
+                        value={inviteEmail}
+                        onChange={(e) => setInviteEmail(e.target.value)}
+                        placeholder="teammate@company.com"
+                        required
+                        className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                      <select
+                        value={inviteRole}
+                        onChange={(e) =>
+                          setInviteRole(e.target.value as "ADMIN" | "MEMBER")
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
+                      >
+                        <option value="MEMBER">MEMBER</option>
+                        <option value="ADMIN">ADMIN</option>
+                      </select>
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        Invite
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Pending Invitations */}
+                {invitations.length > 0 && (
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                      Pending Invitations
+                    </h3>
+                    <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                      {invitations.map((inv) => (
+                        <div
+                          key={inv.id}
+                          className="flex items-center justify-between px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-medium text-slate-800">
+                              {inv.email}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              Role: {inv.role} • Expires{" "}
+                              {new Date(inv.expiresAt).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeInvite(inv.id)}
+                            className="rounded-md px-2 py-1 text-rose-600 hover:bg-rose-50"
+                          >
+                            Revoke
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Active Members */}
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    Members ({members.length})
+                  </h3>
+                  <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
+                    {members.map((m) => {
+                      const isSelf = m.userId === user?.id;
+                      const isOwner = selectedOrg.role === "OWNER";
+                      const canRemove =
+                        (isSelf && m.role !== "OWNER") ||
+                        (isOwner && !isSelf) ||
+                        (selectedOrg.role === "ADMIN" && m.role === "MEMBER");
+
+                      return (
+                        <div
+                          key={m.membershipId}
+                          className="flex items-center justify-between gap-2 px-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <UserAvatar
+                              name={m.name}
+                              email={m.email}
+                              avatarUrl={m.avatarUrl}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-slate-900">
+                                {m.name || m.email}{" "}
+                                {isSelf && (
+                                  <span className="text-slate-400">(you)</span>
+                                )}
+                              </p>
+                              <p className="truncate text-[11px] text-slate-500">
+                                {m.email}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {isOwner && m.role !== "OWNER" ? (
+                              <>
+                                <select
+                                  value={m.role}
+                                  onChange={(e) =>
+                                    void handleRoleChange(
+                                      m.userId,
+                                      e.target.value as "ADMIN" | "MEMBER"
+                                    )
+                                  }
+                                  className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium"
+                                >
+                                  <option value="MEMBER">MEMBER</option>
+                                  <option value="ADMIN">ADMIN</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleTransferOwnership(m.userId)
+                                  }
+                                  className="rounded p-1 text-amber-600 hover:bg-amber-50"
+                                  title="Transfer Ownership"
+                                >
+                                  <Crown className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${roleBadgeColor(
+                                  m.role
+                                )}`}
+                              >
+                                <ShieldCheck className="h-3 w-3" />
+                                {m.role}
+                              </span>
+                            )}
+
+                            {canRemove && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveMember(m.userId)}
+                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                title={isSelf ? "Leave org" : "Remove member"}
+                              >
+                                <UserMinus className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </main>
     </div>
   );
