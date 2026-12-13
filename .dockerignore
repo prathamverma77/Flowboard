@@ -1,0 +1,26 @@
+# GIT and Docs
+.git
+.gitignore
+md
+README.md
+
+# Dependencies & Build caches (Linux container will install its own!)
+node_modules
+**/node_modules
+.turbo
+dist
+**/dist
+.vite
+
+# env secrets
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Editor & OS junk
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+*.log
