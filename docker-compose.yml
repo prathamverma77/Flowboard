@@ -1,35 +1,40 @@
 services:
   redis:
-    image: redis:7-alpine
-    container_name: flowboard-redis
+    image: redis:7.4.0-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes
-    ports:
-      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    # No host ports published — accessible only via internal Docker network (redis://redis:6379)
     volumes:
       - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
+      interval: 10s
       timeout: 3s
       retries: 5
+      start_period: 5s
 
   websockets:
     build:
       context: .
       dockerfile: apps/websockets/Dockerfile
-    container_name: flowboard-websockets
     restart: unless-stopped
     ports:
-      - "3002:3002"
-    env_file:
-      - .env.docker
+      - "127.0.0.1:3002:3002"
     environment:
       NODE_ENV: production
-      WS_PORT: 3002
+      WS_PORT: "3002"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required in .env.docker}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required in .env.docker}
+      INTERNAL_WS_SECRET: ${INTERNAL_WS_SECRET:?INTERNAL_WS_SECRET is required in .env.docker}
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3002/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 10s
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:3002/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
       timeout: 5s
       retries: 5
       start_period: 10s
@@ -38,27 +43,40 @@ services:
     build:
       context: .
       dockerfile: apps/backend/Dockerfile
-    container_name: flowboard-backend
     restart: unless-stopped
     ports:
-      - "3001:3001"
-    env_file:
-      - .env.docker
+      - "127.0.0.1:3001:3001"
     environment:
       NODE_ENV: production
-      PORT: 3001
-      FRONTEND_URL: http://localhost:5173
-      # Container-to-container URLs use Docker service names!
+      PORT: "3001"
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required in .env.docker}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required in .env.docker}
+      REFRESH_SECRET: ${REFRESH_SECRET:?REFRESH_SECRET is required in .env.docker}
+      INTERNAL_WS_SECRET: ${INTERNAL_WS_SECRET:?INTERNAL_WS_SECRET is required in .env.docker}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
       WS_INTERNAL_URL: http://websockets:3002
       REDIS_URL: redis://redis:6379
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     depends_on:
       redis:
         condition: service_healthy
       websockets:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3001/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-      interval: 10s
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
       timeout: 5s
       retries: 5
       start_period: 10s
@@ -68,16 +86,18 @@ services:
       context: .
       dockerfile: apps/frontend/Dockerfile
       args:
-        VITE_API_URL: http://localhost:3001
-        VITE_WS_URL: ws://localhost:3002
-        VITE_GOOGLE_CLIENT_ID: ""
-    container_name: flowboard-frontend
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:3001}
+        VITE_WS_URL: ${VITE_WS_URL:-ws://localhost:3002}
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     restart: unless-stopped
     ports:
-      - "5173:80"
-    depends_on:
-      backend:
-        condition: service_healthy
+      - "127.0.0.1:5173:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
 
 volumes:
   redis_data:

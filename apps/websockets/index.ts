@@ -97,8 +97,8 @@ wss.on("close", () => {
   clearInterval(heartbeatInterval);
 });
 
-httpServer.listen(env.WS_PORT, () => {
+httpServer.listen(env.WS_PORT, "0.0.0.0", () => {
   console.log(
-    `Flowboard websocket & internal push server started on port ${env.WS_PORT}`
+    `Flowboard websocket & internal push server listening on 0.0.0.0:${env.WS_PORT}`
   );
 });

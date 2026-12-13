@@ -1,26 +1,36 @@
-# GIT and Docs
+# Version control & docs
 .git
 .gitignore
 md
 README.md
 
-# Dependencies & Build caches (Linux container will install its own!)
+# Host dependencies & caches (Linux images install fresh Linux binaries)
 node_modules
 **/node_modules
 .turbo
+**/.turbo
+.vite
+**/.vite
 dist
 **/dist
-.vite
+out
+build
+*.tsbuildinfo
 
-# env secrets
+# Prisma generated client artifacts from host
+packages/db/.prisma
+**/.prisma
+
+# Secrets & local env files (never bake into images)
 .env
 .env.*
 **/.env
 **/.env.*
 
-# Editor & OS junk
+# Logs, editor config & OS metadata
+*.log
+npm-debug.log*
 .vscode
 .idea
 .DS_Store
 Thumbs.db
-*.log

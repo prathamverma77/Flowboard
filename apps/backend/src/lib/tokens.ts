@@ -39,8 +39,8 @@ export async function issueSessionTokens(userId: string, res: Response): Promise
 
     res.cookie(REFRESH_COOKIE_NAME, rawRefreshToken, {
         httpOnly: true,
-        secure: env.IS_PROD,
-        sameSite: env.IS_PROD ? "none" : "lax",
+        secure: env.COOKIE_SECURE,
+        sameSite: env.COOKIE_SECURE ? "none" : "lax",
         expires: expiresAt,
         path: "/",
     });
@@ -50,8 +50,8 @@ export async function issueSessionTokens(userId: string, res: Response): Promise
 export function clearRefreshCookie(res: Response): void {
     res.clearCookie(REFRESH_COOKIE_NAME, {
         httpOnly: true,
-        secure: env.IS_PROD,
-        sameSite: env.IS_PROD ? "none" : "lax",
+        secure: env.COOKIE_SECURE,
+        sameSite: env.COOKIE_SECURE ? "none" : "lax",
         path: "/",
     });
 }

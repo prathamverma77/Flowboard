@@ -46,6 +46,6 @@ app.use("/", notificationRoutes);
 // Global error handler (must be registered last)
 app.use(errorHandler);
 
-app.listen(env.PORT, () => {
-  console.log(`FlowBoard REST API listening on port ${env.PORT}`);
+app.listen(env.PORT, "0.0.0.0", () => {
+  console.log(`FlowBoard REST API listening on 0.0.0.0:${env.PORT}`);
 });

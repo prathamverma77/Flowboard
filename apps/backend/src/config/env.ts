@@ -1,14 +1,40 @@
-function getRequiredSecret(name: string, deveFallback: string): string{
-    const value = process.env[name];
-    if(value && value.length > 0) {
-        return value;
-    }
+const INSECURE_PLACEHOLDERS = new Set([
+  "flowboard_jwt_secret_dev_123",
+  "flowboard_refresh_secret_dev_123",
+  "flowboard_internal_ws_secret_dev_123",
+  "changeme",
+  "secret",
+]);
 
-    if(process.env.NODE_ENV === "production") {
-        throw new Error(`Missing required environment variable: ${name}`);
-    }
+function getRequiredSecret(name: string, devFallback: string): string {
+  const value = process.env[name]?.trim();
 
-    return deveFallback;
+  if (process.env.NODE_ENV === "production") {
+    if (!value || value.length < 32) {
+      throw new Error(`${name} must be at least 32 characters in production`);
+    }
+    if (INSECURE_PLACEHOLDERS.has(value)) {
+      throw new Error(`${name} cannot use a default placeholder in production`);
+    }
+    return value;
+  }
+
+  return value && value.length > 0 ? value : devFallback;
+}
+
+function getCookieSecure(frontendUrl: string, isProd: boolean): boolean {
+  const raw = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  if (raw === undefined || raw === "") {
+    return isProd;
+  }
+  if (raw !== "true" && raw !== "false") {
+    throw new Error('COOKIE_SECURE must be "true" or "false"');
+  }
+  const cookieSecure = raw === "true";
+  if (frontendUrl.startsWith("https://") && !cookieSecure) {
+    throw new Error("COOKIE_SECURE cannot be false when FRONTEND_URL uses HTTPS");
+  }
+  return cookieSecure;
 }
 
 export const env = {
@@ -16,6 +42,10 @@ export const env = {
   NODE_ENV: process.env.NODE_ENV || "development",
   IS_PROD: process.env.NODE_ENV === "production",
   FRONTEND_URL: process.env.FRONTEND_URL || "http://localhost:5173",
+  COOKIE_SECURE: getCookieSecure(
+    process.env.FRONTEND_URL || "http://localhost:5173",
+    process.env.NODE_ENV === "production"
+  ),
   JWT_SECRET: getRequiredSecret("JWT_SECRET", "flowboard_jwt_secret_dev_123"),
   REFRESH_SECRET: getRequiredSecret(
     "REFRESH_SECRET",
