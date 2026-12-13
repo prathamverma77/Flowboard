@@ -19,7 +19,14 @@ COPY packages/typescript-config/package.json ./packages/typescript-config/packag
 RUN bun install --frozen-lockfile --filter websockets --filter db
 
 COPY packages/db ./packages/db
-RUN bun --cwd packages/db run generate
+RUN bun run --cwd packages/db generate
+
+# Stage generated .prisma client (contains index.js) at a stable path for deps-prod
+RUN mkdir -p /prisma-gen && \
+    for d in /app/node_modules/.bun/@prisma+client*/node_modules/.prisma; do \
+      if [ -f "$d/client/index.js" ]; then cp -r "$d" /prisma-gen/.prisma; break; fi; \
+    done && \
+    test -f /prisma-gen/.prisma/client/index.js
 
 # ---- Stage 2: Install ONLY production dependencies for websockets + db ----
 FROM oven/bun:1.4.2-slim AS deps-prod
@@ -36,6 +43,11 @@ COPY packages/typescript-config/package.json ./packages/typescript-config/packag
 
 RUN bun install --frozen-lockfile --production --filter websockets --filter db
 
+COPY --from=deps-build /prisma-gen/.prisma /tmp/.prisma
+RUN for d in /app/node_modules/.bun/@prisma+client*/node_modules; do \
+      rm -rf "$d/.prisma" && cp -r /tmp/.prisma "$d/.prisma"; \
+    done && rm -rf /tmp/.prisma
+
 # ---- Stage 3: Final non-root runtime image ----
 FROM oven/bun:1.4.2-slim AS runner
 WORKDIR /app
@@ -45,9 +57,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+# Copy Bun isolated store + workspace node_modules symlinks
 COPY --from=deps-prod --chown=bun:bun /app/node_modules ./node_modules
-COPY --from=deps-build --chown=bun:bun /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=deps-build --chown=bun:bun /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --from=deps-prod --chown=bun:bun /app/packages/db/node_modules ./packages/db/node_modules
+COPY --from=deps-prod --chown=bun:bun /app/apps/websockets/node_modules ./apps/websockets/node_modules
 
 COPY --chown=bun:bun package.json ./package.json
 COPY --chown=bun:bun packages/db ./packages/db

@@ -24,10 +24,10 @@ ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL=$VITE_WS_URL
 ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 
-RUN bun --cwd apps/frontend run build
+RUN bun run --cwd apps/frontend build
 
 # ---- Stage 2: Serve static bundle via unprivileged Nginx (uid=101, port 8080) ----
-FROM nginx/nginx-unprivileged:1.27.5-alpine AS runner
+FROM nginxinc/nginx-unprivileged:1.27.5-alpine AS runner
 
 # Overwrite default server config directly (no redundant rm needed)
 COPY --chown=nginx:nginx apps/frontend/nginx.conf /etc/nginx/conf.d/default.conf

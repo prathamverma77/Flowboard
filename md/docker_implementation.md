@@ -12,9 +12,9 @@ Based on inspecting the repository (`apps/backend`, `apps/websockets`, `apps/fro
 | Existing Issue | Why It Is a Bad Practice | Proposed Correction | Priority | App Code Change? |
 | :--- | :--- | :--- | :--- | :--- |
 | Syntax typos in `apps/backend/Dockerfile` (`FROM oven/bun: 1.4` and `--no-install-reccomends`) | Fails `docker build` immediately (invalid image reference and unknown `apt-get` flag). | Fix to `FROM oven/bun:1.4.2-slim` and `--no-install-recommends`. | **Critical** | No (Dockerfile only) |
-| Floating base tags (`oven/bun:1.4`, `nginx:1.27-alpine`, `redis:7-alpine`) | Floating tags silently pull newer minor/patch versions over time, breaking reproducibility between builds. | Pin exact tested tags: `oven/bun:1.4.2-slim`, `nginx/nginx-unprivileged:1.27.5-alpine`, `redis:7.4.0-alpine`. | **High** | No |
+| Floating base tags (`oven/bun:1.4`, `nginx:1.27-alpine`, `redis:7-alpine`) | Floating tags silently pull newer minor/patch versions over time, breaking reproducibility between builds. | Pin exact tested tags: `oven/bun:1.4.2-slim`, `nginxinc/nginx-unprivileged:1.27.5-alpine`, `redis:7.4.0-alpine`. | **High** | No |
 | Installing all monorepo dependencies & `devDependencies` (`RUN bun install --frozen-lockfile`) | Pulls React/Vite/ESLint/`@types/*`/`prisma` CLI into backend and WS runtime images, increasing attack surface and image size. | Use multi-stage builds with `--filter=<workspace> --filter=db --frozen-lockfile` for Prisma generation/Vite build, and `--production` for final runtime `node_modules`. Copy all workspace `package.json` files (including `packages/ui`, `packages/eslint-config`, `packages/typescript-config`) so `--frozen-lockfile` resolves cleanly. | **High** | No |
-| Containers run as `root` | If a process inside the container is compromised, root inside the container increases host/container escape risk. | Use `USER bun` (`uid=1000`) with `--chown=bun:bun` for backend/WS, and `nginx/nginx-unprivileged:1.27.5-alpine` (`uid=101`, port `8080`) for frontend. | **High** | No |
+| Containers run as `root` | If a process inside the container is compromised, root inside the container increases host/container escape risk. | Use `USER bun` (`uid=1000`) with `--chown=bun:bun` for backend/WS, and `nginxinc/nginx-unprivileged:1.27.5-alpine` (`uid=101`, port `8080`) for frontend. | **High** | No |
 | Hardcoded / predictable secrets in `.env.docker.example` + weak check (`value.length > 0`) in `env.ts` | Copy-pasting example secrets into staging/prod enables JWT forgery; `env.ts` accepts `"a"` or dev placeholders in production. | Use blank/invalid placeholders in `.env.docker.example`, document secure secret generation, and enforce `>= 32` chars + reject known dev placeholders in `env.ts` when `NODE_ENV=production`. | **Critical** | **Yes** (`apps/backend/src/config/env.ts`, `apps/websockets/src/config/env.ts`) |
 | Switching `NODE_ENV=development` recommended to fix `Secure` cookies over local HTTP | Turning off `NODE_ENV=production` also enables dev OTP console logging (`mailer.ts`) and disables strict production secret validation (`env.ts`). | Keep `NODE_ENV=production` in Docker and add an explicit, validated `COOKIE_SECURE` env var (`true`/`false`, defaulting to `true` in production, rejected if `false` with `https://` `FRONTEND_URL`). | **Critical** | **Yes** (`apps/backend/src/config/env.ts`, `apps/backend/src/lib/tokens.ts`) |
 | `apps/websockets` receives full `env_file` (`.env.docker`) | Violates least privilege—exposes `REFRESH_SECRET`, `SMTP_*`, `GOOGLE_CLIENT_ID`, and `REDIS_URL` to a service that only needs `DATABASE_URL`, `JWT_SECRET`, and `INTERNAL_WS_SECRET`. | Remove `env_file`; pass explicit per-service `environment:` keys using Compose interpolation (`docker compose --env-file .env.docker ...`). | **High** | No |
@@ -39,7 +39,7 @@ Since you already have the initial Docker draft files in the repo, here is the e
 | `apps/backend/Dockerfile` | **EDIT** | Fixes `oven/bun: 1.4` & `--no-install-reccomends` typos, switches to pinned `oven/bun:1.4.2-slim`, isolates backend+`db` deps via `--filter`, removes devDependencies in final stage, and runs as non-root `USER bun`. |
 | `apps/websockets/Dockerfile` | **EDIT** | Pins `oven/bun:1.4.2-slim`, filters only `websockets`+`db` production deps + generated Prisma Client, and runs as non-root `USER bun`. |
 | `apps/frontend/nginx.conf` | **EDIT** | Listens on unprivileged port `8080`, returns `404` for missing `/assets/*` chunks instead of `index.html`, prevents stale caching of `index.html`, and keeps React Router SPA fallback. |
-| `apps/frontend/Dockerfile` | **EDIT** | Pins `oven/bun:1.4.2-slim` + `nginx/nginx-unprivileged:1.27.5-alpine`, filters `--filter frontend`, removes redundant `rm`, runs non-root (`uid=101`), and accepts build-time `VITE_*` `ARG`s. |
+| `apps/frontend/Dockerfile` | **EDIT** | Pins `oven/bun:1.4.2-slim` + `nginxinc/nginx-unprivileged:1.27.5-alpine`, filters `--filter frontend`, removes redundant `rm`, runs non-root (`uid=101`), and accepts build-time `VITE_*` `ARG`s. |
 | `.env.docker.example` | **EDIT** | Removes hardcoded predictable secrets (replaced with empty placeholders + secure secret generation command) and adds `COOKIE_SECURE`, `FRONTEND_URL`, `VITE_API_URL`, and `VITE_WS_URL`. |
 | `.env.docker` | **CREATE** | Your local gitignored copy of `.env.docker.example` holding real Neon `DATABASE_URL` and generated random secrets. |
 | `docker-compose.yml` | **EDIT** | Removes `container_name`, removes Redis host port `6379`, binds app ports to `127.0.0.1`, drops `env_file` from `websockets` in favor of least-privilege per-service `environment:` interpolation, and keeps only genuine `depends_on` rules. |
@@ -72,7 +72,7 @@ Before touching a file, keep these five building blocks clear:
 | Tag Style | Example | Behavior | When to Use |
 | :--- | :--- | :--- | :--- |
 | **Floating tag** | `oven/bun:1.4`, `redis:7-alpine` | Points to the latest build matching `1.4.x` or `7.x`. Tomorrow it may silently point to a different binary. | Quick experiments only—avoid for reproducible apps. |
-| **Exact version tag** | `oven/bun:1.4.2-slim`, `nginx/nginx-unprivileged:1.27.5-alpine`, `redis:7.4.0-alpine` | Pins the exact software version matching your lockfile/runtime (`bun 1.4.2`). | Recommended balance of reproducibility and readability. |
+| **Exact version tag** | `oven/bun:1.4.2-slim`, `nginxinc/nginx-unprivileged:1.27.5-alpine`, `redis:7.4.0-alpine` | Pins the exact software version matching your lockfile/runtime (`bun 1.4.2`). | Recommended balance of reproducibility and readability. |
 | **Image digest (`@sha256:...`)** | `oven/bun:1.4.2-slim@sha256:...` | Immutable cryptographic hash of exact OS + binary bytes. | Strict production/regulated CI pipelines. |
 
 ---
@@ -299,7 +299,14 @@ COPY packages/typescript-config/package.json ./packages/typescript-config/packag
 RUN bun install --frozen-lockfile --filter backend --filter db
 
 COPY packages/db ./packages/db
-RUN bun --cwd packages/db run generate
+RUN bun run --cwd packages/db generate
+
+# Stage generated .prisma client (contains index.js) at a stable path for deps-prod
+RUN mkdir -p /prisma-gen && \
+    for d in /app/node_modules/.bun/@prisma+client*/node_modules/.prisma; do \
+      if [ -f "$d/client/index.js" ]; then cp -r "$d" /prisma-gen/.prisma; break; fi; \
+    done && \
+    test -f /prisma-gen/.prisma/client/index.js
 
 # ---- Stage 2: Install ONLY production dependencies for backend + db ----
 FROM oven/bun:1.4.2-slim AS deps-prod
@@ -316,6 +323,11 @@ COPY packages/typescript-config/package.json ./packages/typescript-config/packag
 
 RUN bun install --frozen-lockfile --production --filter backend --filter db
 
+COPY --from=deps-build /prisma-gen/.prisma /tmp/.prisma
+RUN for d in /app/node_modules/.bun/@prisma+client*/node_modules; do \
+      rm -rf "$d/.prisma" && cp -r /tmp/.prisma "$d/.prisma"; \
+    done && rm -rf /tmp/.prisma
+
 # ---- Stage 3: Final non-root runtime image ----
 FROM oven/bun:1.4.2-slim AS runner
 WORKDIR /app
@@ -326,10 +338,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
-# Copy production node_modules, then overlay generated Prisma Client from Stage 1
+# Copy Bun isolated store + workspace node_modules symlinks
 COPY --from=deps-prod --chown=bun:bun /app/node_modules ./node_modules
-COPY --from=deps-build --chown=bun:bun /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=deps-build --chown=bun:bun /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --from=deps-prod --chown=bun:bun /app/packages/db/node_modules ./packages/db/node_modules
+COPY --from=deps-prod --chown=bun:bun /app/apps/backend/node_modules ./apps/backend/node_modules
 
 # Copy workspace manifests, shared db package, and backend source
 COPY --chown=bun:bun package.json ./package.json
@@ -481,7 +493,14 @@ COPY packages/typescript-config/package.json ./packages/typescript-config/packag
 RUN bun install --frozen-lockfile --filter websockets --filter db
 
 COPY packages/db ./packages/db
-RUN bun --cwd packages/db run generate
+RUN bun run --cwd packages/db generate
+
+# Stage generated .prisma client (contains index.js) at a stable path for deps-prod
+RUN mkdir -p /prisma-gen && \
+    for d in /app/node_modules/.bun/@prisma+client*/node_modules/.prisma; do \
+      if [ -f "$d/client/index.js" ]; then cp -r "$d" /prisma-gen/.prisma; break; fi; \
+    done && \
+    test -f /prisma-gen/.prisma/client/index.js
 
 # ---- Stage 2: Install ONLY production dependencies for websockets + db ----
 FROM oven/bun:1.4.2-slim AS deps-prod
@@ -498,6 +517,11 @@ COPY packages/typescript-config/package.json ./packages/typescript-config/packag
 
 RUN bun install --frozen-lockfile --production --filter websockets --filter db
 
+COPY --from=deps-build /prisma-gen/.prisma /tmp/.prisma
+RUN for d in /app/node_modules/.bun/@prisma+client*/node_modules; do \
+      rm -rf "$d/.prisma" && cp -r /tmp/.prisma "$d/.prisma"; \
+    done && rm -rf /tmp/.prisma
+
 # ---- Stage 3: Final non-root runtime image ----
 FROM oven/bun:1.4.2-slim AS runner
 WORKDIR /app
@@ -507,9 +531,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+# Copy Bun isolated store + workspace node_modules symlinks
 COPY --from=deps-prod --chown=bun:bun /app/node_modules ./node_modules
-COPY --from=deps-build --chown=bun:bun /app/node_modules/.prisma ./node_modules/.prisma
-COPY --from=deps-build --chown=bun:bun /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --from=deps-prod --chown=bun:bun /app/packages/db/node_modules ./packages/db/node_modules
+COPY --from=deps-prod --chown=bun:bun /app/apps/websockets/node_modules ./apps/websockets/node_modules
 
 COPY --chown=bun:bun package.json ./package.json
 COPY --chown=bun:bun packages/db ./packages/db
@@ -609,7 +634,7 @@ Builds the React + Vite + Tailwind bundle in Stage 1 (`bun`), then serves static
 
 ### Concepts involved
 - **Multi-stage frontend build:** Node/Bun, Vite, and TypeScript are needed *only* to compile `.tsx` into HTML/CSS/JS inside `dist/`. Leaving them out of Stage 2 shrinks the final image dramatically.
-- **Unprivileged Nginx (`nginx/nginx-unprivileged:1.27.5-alpine`):** Official verified Nginx unprivileged image (replaces archived `nginxinc/nginx-unprivileged`). Runs as user `nginx` (`uid=101`), stores its PID in `/tmp/nginx.pid`, and listens on port **`8080`** (unprivileged users cannot bind privileged ports `< 1024` like `80`).
+- **Unprivileged Nginx (`nginxinc/nginx-unprivileged:1.27.5-alpine`):** Official verified Nginx unprivileged image (replaces archived `nginxinc/nginx-unprivileged`). Runs as user `nginx` (`uid=101`), stores its PID in `/tmp/nginx.pid`, and listens on port **`8080`** (unprivileged users cannot bind privileged ports `< 1024` like `80`).
 - **Cache splitting:** Vite hashes filenames inside `/assets/` (`index-F6kTQ14W.js`), so `/assets/` can be cached for 1 year safely—**but** `index.html` must never be aggressively cached, or browsers keep loading stale HTML pointing to old hashes after you redeploy. Also, missing `/assets/*` files must return `404`, not fall back to `index.html`.
 
 ### File path 1 (Nginx Config)
@@ -679,10 +704,10 @@ ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL=$VITE_WS_URL
 ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 
-RUN bun --cwd apps/frontend run build
+RUN bun run --cwd apps/frontend build
 
 # ---- Stage 2: Serve static bundle via unprivileged Nginx (uid=101, port 8080) ----
-FROM nginx/nginx-unprivileged:1.27.5-alpine AS runner
+FROM nginxinc/nginx-unprivileged:1.27.5-alpine AS runner
 
 # Overwrite default server config directly (no redundant rm needed)
 COPY --chown=nginx:nginx apps/frontend/nginx.conf /etc/nginx/conf.d/default.conf
@@ -698,7 +723,7 @@ CMD ["nginx", "-g", "daemon off;"]
 - `ARG VITE_*` + `ENV VITE_*`: `ARG` accepts values at `docker build` time; `ENV` exposes them to `bun --cwd apps/frontend run build`.
 - **Why changing a `VITE_*` variable requires rebuilding the frontend image:** Vite runs static string replacement on `import.meta.env.VITE_*` during `vite build`. Changing `.env.docker` without `--build` leaves the old URLs baked inside `dist/assets/*.js`.
 - **Never pass secrets into `VITE_*` or frontend `ARG`s:** Everything in `dist/` is downloaded and readable by anyone in browser DevTools.
-- `nginx/nginx-unprivileged:1.27.5-alpine` already switches to `USER 101` (`nginx`) and listens on `8080`. Copying directly to `/etc/nginx/conf.d/default.conf` overwrites the default config cleanly in one layer.
+- `nginxinc/nginx-unprivileged:1.27.5-alpine` already switches to `USER 101` (`nginx`) and listens on `8080`. Copying directly to `/etc/nginx/conf.d/default.conf` overwrites the default config cleanly in one layer.
 
 ### Best practices
 - Non-root Nginx (`uid=101`) without `chmod 777` or root port `80`.
@@ -969,7 +994,7 @@ volumes:
 ## 12. Complete Application Verification
 
 > **Verification Transparency:**
-> - **Verified during this review (by me):** Host Bun version (`1.4.2`), Docker version (`29.10.1`), all workspace `package.json` & `bun.lock` structures, exact base image tag existence (`oven/bun:1.4.2-slim`, `nginx/nginx-unprivileged:1.27.5-alpine`, `redis:7.4.0-alpine`), Prisma/auth/cookie/CORS/healthcheck source files, and `.gitignore` rules.
+> - **Verified during this review (by me):** Host Bun version (`1.4.2`), Docker version (`29.10.1`), all workspace `package.json` & `bun.lock` structures, exact base image tag existence (`oven/bun:1.4.2-slim`, `nginxinc/nginx-unprivileged:1.27.5-alpine`, `redis:7.4.0-alpine`), Prisma/auth/cookie/CORS/healthcheck source files, and `.gitignore` rules.
 > - **Still to execute on your machine (by you):** Applying the minimal config updates, building the Docker images via Docker Desktop, running `docker compose --env-file .env.docker up --build`, and verifying the live runtime checks below.
 
 ### Full Stack Verification Commands
