@@ -4,6 +4,7 @@ import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import { getAuthUserId, requireOrgRole } from "../middleware/authorize";
 import { AppError } from "../middleware/errorHandler";
 import { createLabelSchema, getLabelsQuerySchema, parseInput } from "../schemas";
+import { invalidateOrgBoardsCache } from "../lib/cache";
 
 const router = Router();
 router.use(authMiddleware);
@@ -38,6 +39,8 @@ router.post("/label", async(req:AuthRequest, res) => {
         },
     });
 
+    void invalidateOrgBoardsCache(orgId);
+
     return res.status(201).json({message: "Label created", label});
 });
 
@@ -62,6 +65,7 @@ router.delete("/label/:labelId", async(req: AuthRequest, res) => {
     await requireOrgRole(userId, label.orgId, ["OWNER", "ADMIN"]);
 
     await prisma.label.delete({where: {id: labelId}});
+    void invalidateOrgBoardsCache(label.orgId);
     return res.status(200).json({message: "Label deleted", labelId});
 });
 

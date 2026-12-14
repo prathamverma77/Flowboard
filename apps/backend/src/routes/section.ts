@@ -18,6 +18,7 @@ import {
 } from "../schemas";
 import { AppError } from "../middleware/errorHandler";
 import { emitBoardEvent } from "../lib/realtime";
+import { invalidateOrgBoardsCache } from "../lib/cache";
 
 const router = Router();
 router.use(authMiddleware);
@@ -28,7 +29,7 @@ router.post("/section", async (req: AuthRequest, res) => {
     const { title, boardId } = parseInput(createSectionSchema, req.body);
 
     // Phase 1: Confirm board exists and user belongs to its org
-    await requireBoardAccess(userId, boardId);
+    const { board } = await requireBoardAccess(userId, boardId);
 
     const lastSection = await prisma.section.findFirst({
         where: {boardId},
@@ -39,6 +40,8 @@ router.post("/section", async (req: AuthRequest, res) => {
     const section = await prisma.section.create({
         data: { title, boardId, position: getNextAppendPosition(lastSection?.position) },
     });
+
+    void invalidateOrgBoardsCache(board.orgId);
 
 
     void logActivity ({
@@ -98,12 +101,14 @@ router.put("/section", async (req: AuthRequest, res) => {
     const { sectionId, title } = parseInput(updateSectionSchema, req.body);
 
     // Phase 1: Resolve section -> board -> org membership
-    await requireSectionAccess(userId, sectionId);
+    const { section } = await requireSectionAccess(userId, sectionId);
 
     const updated = await prisma.section.update({
         where: { id: sectionId },
         data: { title },
     });
+
+    void invalidateOrgBoardsCache(section.board.orgId);
 
     void emitBoardEvent({
         boardId: updated.boardId,
@@ -160,6 +165,8 @@ router.put("/section/reorder", async (req: AuthRequest, res) => {
     data: { position: newPosition },
   });
 
+  void invalidateOrgBoardsCache(section.board.orgId);
+
   void emitBoardEvent({
     boardId: updated.boardId,
     actorUserId: userId,
@@ -178,6 +185,8 @@ router.delete("/section", async (req: AuthRequest, res) => {
   const { section } = await requireSectionAccess(userId, sectionId);
 
   await prisma.section.delete({ where: { id: sectionId } });
+
+  void invalidateOrgBoardsCache(section.board.orgId);
 
   void logActivity({
     boardId: section.boardId,

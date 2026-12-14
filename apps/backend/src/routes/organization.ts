@@ -4,6 +4,10 @@ import { prisma } from "db";
 import { env } from "../config/env";
 import { sendInviteEmail } from "../lib/mailer";
 import { hashToken } from "../lib/tokens";
+import {
+  invalidateMembershipCache,
+  invalidateOrgBoardsCache,
+} from "../lib/cache";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import { getAuthUserId, requireOrgRole } from "../middleware/authorize";
 import { AppError } from "../middleware/errorHandler";
@@ -42,6 +46,8 @@ router.post("/organization", async (req: AuthRequest, res) => {
     return org;
   });
 
+  void invalidateMembershipCache(userId, organization.id);
+
   return res.status(201).json({
     message: "Organization created",
     organization,
@@ -79,6 +85,8 @@ router.delete("/organization", async (req: AuthRequest, res) => {
   await requireOrgRole(userId, orgId, ["OWNER"]);
 
   await prisma.organization.delete({ where: { id: orgId } });
+  void invalidateOrgBoardsCache(orgId);
+  void invalidateMembershipCache(userId, orgId);
   return res.status(200).json({
     message: "Organization deleted successfully",
   });
@@ -281,6 +289,8 @@ router.post("/accept", async (req: AuthRequest, res) => {
     });
   });
 
+  void invalidateMembershipCache(userId, invitation.orgId);
+
   return res.status(200).json({
     message: "Invite accepted",
     membership,
@@ -348,6 +358,8 @@ router.patch("/membership/role", async (req: AuthRequest, res) => {
     data: { role },
   });
 
+  void invalidateMembershipCache(targetUserId, orgId);
+
   return res.status(200).json({
     message: "Member role updated",
     membership: updated,
@@ -383,6 +395,9 @@ router.post("/organization/transfer-ownership", async (req: AuthRequest, res) =>
       data: { role: "OWNER" },
     }),
   ]);
+
+  void invalidateMembershipCache(currentUserId, orgId);
+  void invalidateMembershipCache(newOwnerId, orgId);
 
   return res.status(200).json({ message: "Ownership transferred successfully" });
 });
@@ -432,6 +447,8 @@ router.delete("/membership", async (req: AuthRequest, res) => {
   await prisma.membership.delete({
     where: { userId_orgId: { userId: targetUserId, orgId } },
   });
+
+  void invalidateMembershipCache(targetUserId, orgId);
 
   return res.status(200).json({
     message: "Member removed successfully",

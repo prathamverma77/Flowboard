@@ -3,6 +3,7 @@ import { prisma, type Prisma } from "db";
 import { logActivity } from "../lib/activity";
 import { notifyUser } from "../lib/notifications";
 import { emitBoardEvent } from "../lib/realtime";
+import { invalidateOrgBoardsCache } from "../lib/cache";
 import {
   computeFractionalPosition,
   getNextAppendPosition,
@@ -73,6 +74,8 @@ async function deleteIssueHandler(
 
   const { issue } = await requireIssueAccess(userId, issueId);
   await prisma.issue.delete({ where: { id: issueId } });
+
+  void invalidateOrgBoardsCache(issue.board.orgId);
 
   void emitBoardEvent({
     boardId: issue.boardId,
@@ -160,6 +163,8 @@ router.post("/issue", async (req: AuthRequest, res) => {
     type: "issue:created",
     data: { issue },
   });
+
+  void invalidateOrgBoardsCache(section.board.orgId);
 
   return res.status(201).json({ message: "Issue created", issue });
 });
@@ -313,6 +318,8 @@ router.put("/issue", async (req: AuthRequest, res) => {
     data: { issue: updated },
   });
 
+  void invalidateOrgBoardsCache(existing.board.orgId);
+
   return res.status(200).json({ message: "Issue updated", issue: updated });
 });
 
@@ -405,6 +412,8 @@ router.put("/issue/move", async (req: AuthRequest, res) => {
       toSectionId,
     },
   });
+
+  void invalidateOrgBoardsCache(existingIssue.board.orgId);
 
   return res.status(200).json({
     message: "Card moved successfully",

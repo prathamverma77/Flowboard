@@ -16,6 +16,7 @@ import {
 import { logActivity } from "../lib/activity";
 import { notifyUser } from "../lib/notifications";
 import { emitBoardEvent } from "../lib/realtime";
+import { invalidateOrgBoardsCache } from "../lib/cache";
 
 const router = Router();
 router.use(authMiddleware);
@@ -35,6 +36,8 @@ async function deleteCommentHandler(userId: string, commentId: unknown, res: Res
     }
 
     await prisma.comment.delete({ where: { id: commentId } });
+
+    void invalidateOrgBoardsCache(comment.issue.board.orgId);
 
     void emitBoardEvent({
         boardId: comment.issue.boardId,
@@ -107,6 +110,8 @@ router.post("/comment", async (req: AuthRequest, res) => {
     type: "comment:created",
     data: { issueId, comment },
   });
+
+  void invalidateOrgBoardsCache(issue.board.orgId);
 
   return res.status(201).json({ message: "Comment created", comment });
 });
