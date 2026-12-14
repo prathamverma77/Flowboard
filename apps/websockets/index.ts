@@ -1,9 +1,15 @@
+import crypto from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { authenticateWsConnection } from "./src/auth";
 import { handleBoardMessage } from "./src/boardEvents";
 import { env } from "./src/config/env";
 import { handleInternalHttpRequest } from "./src/internalHandler";
+import {
+  initWsPubSub,
+  isWsRedisEnabled,
+  publishWsPubSub,
+} from "./src/lib/redis";
 import { roomManager } from "./src/roomManager";
 import type { AuthenticatedSocket, PresenceUser } from "./src/types";
 
@@ -24,6 +30,7 @@ function setupAuthenticatedSocket(
   socket: AuthenticatedSocket,
   user: PresenceUser
 ): void {
+  socket.connectionId = crypto.randomUUID();
   socket.userId = user.id;
   socket.user = user;
   socket.joinedBoards = new Set<string>();
@@ -45,11 +52,25 @@ function setupAuthenticatedSocket(
     const leftRooms = roomManager.leaveAllRooms(socket);
     for (const { boardId, wentOffline } of leftRooms) {
       if (wentOffline) {
-        roomManager.broadcast(boardId, {
-          type: "user_left",
+        const leaveMsg = {
+          type: "user_left" as const,
           boardId,
           userId: socket.userId,
-        });
+        };
+        if (isWsRedisEnabled()) {
+          void publishWsPubSub({
+            kind: "ephemeral_board_event",
+            boardId,
+            excludeConnectionId: socket.connectionId,
+            message: leaveMsg,
+          }).then((published) => {
+            if (!published) {
+              roomManager.broadcast(boardId, leaveMsg);
+            }
+          });
+        } else {
+          roomManager.broadcast(boardId, leaveMsg);
+        }
       }
     }
   });
@@ -95,6 +116,34 @@ const heartbeatInterval = setInterval(() => {
 
 wss.on("close", () => {
   clearInterval(heartbeatInterval);
+});
+
+initWsPubSub((payload) => {
+  if (payload.kind === "board_event") {
+    roomManager.broadcast(payload.boardId, {
+      type: payload.type,
+      boardId: payload.boardId,
+      userId: payload.actorUserId,
+      data: payload.data,
+    });
+    return;
+  }
+
+  if (payload.kind === "user_notification") {
+    roomManager.sendToUser(payload.userId, {
+      type: "notification:new",
+      notification: payload.notification,
+    });
+    return;
+  }
+
+  if (payload.kind === "ephemeral_board_event") {
+    roomManager.broadcast(
+      payload.boardId,
+      payload.message,
+      payload.excludeConnectionId
+    );
+  }
 });
 
 httpServer.listen(env.WS_PORT, "0.0.0.0", () => {

@@ -1,4 +1,7 @@
 import { env } from "../config/env";
+import { getRedisClient, isRedisReady } from "./redis";
+
+const WS_PUBSUB_CHANNEL = "flowboard:ws";
 
 export type BoardRealtimeEventType =
   | "board:updated"
@@ -38,7 +41,18 @@ interface EmitUserNotificationInput {
 }
 
 
-async function postToWsServer(payload: unknown): Promise<void> {
+async function publishRealtimePayload(payload: unknown): Promise<void> {
+  const redis = getRedisClient();
+  if (redis && isRedisReady()) {
+    try {
+      await redis.publish(WS_PUBSUB_CHANNEL, JSON.stringify(payload));
+      return;
+    } catch (err) {
+      console.error("Redis Pub/Sub push failed, falling back to HTTP:", err);
+    }
+  }
+
+  // Fallback for non-Redis local dev or transient Redis reconnect
   try {
     const res = await fetch(`${env.WS_INTERNAL_URL}/internal/broadcast`, {
       method: "POST",
@@ -66,7 +80,7 @@ export async function emitBoardEvent({
   type,
   data,
 }: EmitBoardEventInput): Promise<void> {
-  await postToWsServer({
+  await publishRealtimePayload({
     kind: "board_event",
     boardId,
     actorUserId,
@@ -79,7 +93,7 @@ export async function emitUserNotification({
   userId,
   notification,
 }: EmitUserNotificationInput): Promise<void> {
-  await postToWsServer({
+  await publishRealtimePayload({
     kind: "user_notification",
     userId,
     notification,

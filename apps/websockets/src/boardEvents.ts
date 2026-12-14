@@ -1,10 +1,29 @@
 import type {RawData} from "ws";
 import { canAccessBoard } from "./auth";
+import { isWsRedisEnabled, publishWsPubSub } from "./lib/redis";
 import { roomManager } from "./roomManager";
 import type {
     AuthenticatedSocket,
     ClientToServerMessage,
+    ServerToClientMessage,
 } from './types'
+
+async function relayEphemeral(
+    boardId: string,
+    socket: AuthenticatedSocket,
+    message: ServerToClientMessage
+): Promise<void> {
+    if(isWsRedisEnabled()) {
+        const published = await publishWsPubSub({
+            kind: "ephemeral_board_event",
+            boardId,
+            excludeConnectionId: socket.connectionId,
+            message,
+        });
+        if(published) return;
+    }
+    roomManager.broadcast(boardId, message, socket);
+}
 
 
 function isValidBaseMessage (
@@ -67,14 +86,14 @@ export async function handleBoardMessage (
 
         //notify other peers only if this user wasn't already online in another tab
         if(isFirstConnectionForUser) {
-            roomManager.broadcast(
+            await relayEphemeral(
                 parsed.boardId,
+                socket,
                 {
                     type:"user_joined",
                     boardId: parsed.boardId,
                     user: socket.user,
-                },
-                socket
+                }
             );
         }
         return;
@@ -85,14 +104,14 @@ export async function handleBoardMessage (
         const {wentOffline} = roomManager.leaveRoom(parsed.boardId, socket);
 
         if(wentOffline) {
-            roomManager.broadcast(
+            await relayEphemeral(
                 parsed.boardId,
+                socket,
                 {
                     type:"user_left",
                     boardId: parsed.boardId,
                     userId: socket.userId,
-                },
-                socket
+                }
             );
         }
         return;
@@ -124,16 +143,16 @@ export async function handleBoardMessage (
         }
 
         // Broadcast to every other client in the room
-        roomManager.broadcast(
+        await relayEphemeral(
             msg.boardId,
+            socket,
             {
                 type: "issue:dragging",
                 boardId: msg.boardId,
                 issueId: msg.issueId,
                 isDragging: msg.isDragging,
                 user: socket.user,
-            },
-            socket
+            }
         );
         return;
     }
@@ -153,16 +172,16 @@ export async function handleBoardMessage (
             return;
         }
 
-        roomManager.broadcast(
+        await relayEphemeral(
             msg.boardId,
+            socket,
             {
                 type: "comment:typing",
                 boardId: msg.boardId,
                 issueId: msg.issueId,
                 isTyping: msg.isTyping,
                 user: socket.user,
-            },
-            socket
+            }
         );
         return;
     }
