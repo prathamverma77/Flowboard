@@ -15,6 +15,13 @@ import {
 } from "../schemas";
 import { AppError } from "../middleware/errorHandler";
 import { emitBoardEvent } from "../lib/realtime";
+import {
+  BOARDS_CACHE_TTL_SEC,
+  cacheGetJson,
+  cacheSetJson,
+  invalidateOrgBoardsCache,
+  orgBoardsCacheKey,
+} from "../lib/cache";
 
 const router = Router();
 router.use(authMiddleware);
@@ -47,6 +54,8 @@ router.post("/board", async (req: AuthRequest, res) => {
         },
     });
 
+    void invalidateOrgBoardsCache(orgId);
+
     return res.status(201).json({
         message: "Board created",
         board,
@@ -61,6 +70,16 @@ router.get("/boards", async (req: AuthRequest, res) => {
 
     //check membership
     await requireOrgRole(userId, orgId);
+
+    const isUnfiltered = !search && !priority && !assigneeId && !labelId;
+    const cacheKey = orgBoardsCacheKey(orgId);
+
+    if (isUnfiltered) {
+      const cachedBoards = await cacheGetJson<unknown[]>(cacheKey);
+      if (cachedBoards) {
+        return res.status(200).json({ boards: cachedBoards, cached: true });
+      }
+    }
 
     const issueWhere: Prisma.IssueWhereInput = {
         ...(priority && {priority}),
@@ -99,6 +118,10 @@ router.get("/boards", async (req: AuthRequest, res) => {
         orderBy: { createdAt: "desc" },
     });
 
+    if (isUnfiltered) {
+      void cacheSetJson(cacheKey, boards, BOARDS_CACHE_TTL_SEC);
+    }
+
     return res.status(200).json({ boards });
 });
 
@@ -133,12 +156,14 @@ router.put("/board", async (req: AuthRequest, res) => {
     const { boardId, title } = parseInput(updateBoardSchema, req.body);
 
     // Phase 1: Verify user belongs to this board's org before updating
-    await requireBoardAccess(userId, boardId);
+    const { board } = await requireBoardAccess(userId, boardId);
 
     const updated = await prisma.board.update({
         where: { id: boardId },
         data: { title },
     });
+
+    void invalidateOrgBoardsCache(board.orgId);
 
     void emitBoardEvent({
         boardId: updated.id,
@@ -160,9 +185,10 @@ router.delete("/board", async (req: AuthRequest, res) => {
     const { boardId } = parseInput(boardIdBodySchema, req.body);
 
     // Phase 1: Restrict board deletion to org OWNER or ADMIN
-    await requireBoardAccess(userId, boardId, ["OWNER", "ADMIN"]);
+    const { board } = await requireBoardAccess(userId, boardId, ["OWNER", "ADMIN"]);
 
     await prisma.board.delete({ where: { id: boardId } });
+    void invalidateOrgBoardsCache(board.orgId);
     return res.status(200).json({
         message: "Board deleted successfully",
     });

@@ -13,7 +13,7 @@ export function membershipCacheKey(userId: string, orgId: string): string{
 
 export async function cacheGetJson<T>(key: string): Promise<T | null>{
     const redis = getRedisClient();
-    if(!redis || isRedisReady()) return null;
+    if(!redis || !isRedisReady()) return null;
 
     try{
         const raw = await redis.get(key);
@@ -29,7 +29,7 @@ export async function cacheSetJson(
     ttlSeconds: number
 ): Promise<void> {
     const redis = getRedisClient();
-    if(!redis || isRedisReady()) return;
+    if(!redis || !isRedisReady()) return;
 
     try {
         // EX = expire automatically after ttl seconds
