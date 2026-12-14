@@ -63,6 +63,9 @@ export const env = {
   WS_INTERNAL_URL: process.env.WS_INTERNAL_URL || "http://localhost:3002",
   INTERNAL_WS_SECRET: getRequiredSecret(
     "INTERNAL_WS_SECRET",
-    "flowboard_internal_ws_secret_dev_123"
+    "flowboard_internal_ws_secret_dev_123",
+  
+
   ),
+  REDIS_URL: process.env.REDIS_URL || "",
 };
