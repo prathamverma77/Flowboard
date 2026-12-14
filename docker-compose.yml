@@ -26,6 +26,10 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required in .env.docker}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required in .env.docker}
       INTERNAL_WS_SECRET: ${INTERNAL_WS_SECRET:?INTERNAL_WS_SECRET is required in .env.docker}
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
     healthcheck:
       test:
         [
