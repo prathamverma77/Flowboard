@@ -130,7 +130,7 @@ class RoomManager {
     broadcast(
         boardId: string,
         message: ServerToClientMessage,
-        excludeSocket?: AuthenticatedSocket
+        exclude?: AuthenticatedSocket | string
     ): void {
         const room = this.rooms.get(boardId);
         if(!room){
@@ -139,7 +139,12 @@ class RoomManager {
 
         const payload = JSON.stringify(message);
         for(const client of room) {
-            if(client !== excludeSocket && client.readyState === WebSocket.OPEN){
+            const isExcluded =
+                typeof exclude === "string"
+                    ? client.connectionId === exclude
+                    : client === exclude;
+
+            if(!isExcluded && client.readyState === WebSocket.OPEN){
                 client.send(payload);
             }
         }

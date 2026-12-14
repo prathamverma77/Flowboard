@@ -19,6 +19,7 @@ export interface NotificationPayload {
 }
 
 export interface AuthenticatedSocket extends WebSocket {
+  connectionId: string;
   userId: string;
   user: PresenceUser;
   joinedBoards: Set<string>;

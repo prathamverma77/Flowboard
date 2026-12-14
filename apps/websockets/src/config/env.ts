@@ -29,4 +29,5 @@ export const env = {
     "INTERNAL_WS_SECRET",
     "flowboard_internal_ws_secret_dev_123"
   ),
+  REDIS_URL: process.env.REDIS_URL || "",
 };
