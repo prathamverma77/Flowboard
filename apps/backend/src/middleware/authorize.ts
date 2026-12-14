@@ -1,7 +1,7 @@
 import { prisma, type Role } from "db";
 import type { AuthRequest } from "./auth";
 import { AppError } from "./errorHandler";
-
+import { MEMBERSHIP_CACHE_TTL_SEC, cacheGetJson, cacheSetJson, membershipCacheKey } from "../lib/cache";
 
 export function getAuthUserId(req: AuthRequest): string {
     if(!req.userId) {
@@ -15,10 +15,32 @@ export async function requireOrgRole(
     orgId: string,
     allowedRoles: Role[] = ["OWNER", "ADMIN", "MEMBER"]
 ) {
-    const membership = await prisma.membership.findUnique({
-        where: {userId_orgId: {userId, orgId}},
-    });
 
+    const cacheKey = membershipCacheKey(userId, orgId);
+    let membership = await cacheGetJson<{
+      id: string;
+      userId: string,
+      orgId: string,
+      role: Role;
+    }>(cacheKey);
+
+    // const membership = await prisma.membership.findUnique({
+    //     where: {userId_orgId: {userId, orgId}},
+    // });
+
+
+     if (!membership) {
+        membership = await prisma.membership.findUnique({
+            where: { userId_orgId: { userId, orgId } },
+            select: { id: true, userId: true, orgId: true, role: true },
+        });
+
+        if (membership) {
+            void cacheSetJson(cacheKey, membership, MEMBERSHIP_CACHE_TTL_SEC);
+        }
+    }
+
+    
     if(!membership) {
         throw new AppError(403, "You are not a member of this organization");
     }
