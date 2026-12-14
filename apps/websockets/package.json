@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "db": "workspace:*",
+    "ioredis": "^6.1.1",
     "jsonwebtoken": "^9.0.3"
   }
 }
