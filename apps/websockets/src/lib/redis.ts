@@ -1,4 +1,4 @@
-import Redis from "ioredis";
+import Redis, { MaxRetriesPerRequestError } from "ioredis";
 import { env } from "../config/env";
 import type {
   BoardMutationEventType,
@@ -64,7 +64,12 @@ export function initWsPubSub(
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
   });
-  subClient = pubClient.duplicate();
+
+  subClient = pubClient.duplicate({
+    enableOfflineQueue: true,
+    MaxRetriesPerRequest:null,
+  })
+  
 
   pubClient.on("error", (err) => console.error("WS Redis pub error:", err.message));
   subClient.on("error", (err) => console.error("WS Redis sub error:", err.message));
@@ -80,7 +85,9 @@ export function initWsPubSub(
     }
   });
 
-  void subClient.subscribe(WS_PUBSUB_CHANNEL).then(() => {
-    console.log(`WebSockets subscribed to Redis channel: ${WS_PUBSUB_CHANNEL}`);
-  });
+  subClient.on("ready", () => {
+    void subClient?.subscribe(WS_PUBSUB_CHANNEL).then(()=> {
+      console.log(`WebSockets subscribed to Redis channel: ${WS_PUBSUB_CHANNEL}`);
+    })
+  })
 }
