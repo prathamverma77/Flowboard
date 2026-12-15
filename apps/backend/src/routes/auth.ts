@@ -185,7 +185,7 @@ router.post("/auth/google", authLimiter, async(req, res) => {
     if(!payload?.email || !payload.email_verified) {
         throw new AppError(401, "Google account email is not verified");
     }
-    const email = payload.email;
+    const email = payload.email.toLowerCase();
     const googleId = payload.sub;
     const name = payload.name || null;
     const avatarUrl = payload.picture || null;
@@ -205,6 +205,7 @@ router.post("/auth/google", authLimiter, async(req, res) => {
             },
         });
     } else {
+        const wasUnverified = !user.isVerified;
         user = await prisma.user.update({
             where: {id: user.id},
             data: {
@@ -212,8 +213,16 @@ router.post("/auth/google", authLimiter, async(req, res) => {
                 name: user.name?? name,
                 avatarUrl: user.avatarUrl ?? avatarUrl,
                 isVerified: true,
+                // Prevent pre-registration password takeover if an attacker registered this email unverified
+                ...(wasUnverified && { password: null }),
             },
         });
+
+        if(wasUnverified) {
+            await prisma.otpCode.deleteMany({
+                where: { email, purpose: "SIGNUP_VERIFY" },
+            });
+        }
     }
 
     if(isNewUser) {
@@ -308,10 +317,14 @@ router.post("/refresh", async(req,res) => {
         throw new AppError(401, "Refresh token revoked or expired");
     }
 
-    //Rotate token: delete old hash, issue new pair
-    await prisma.refreshToken.delete({
+    // Rotate token atomically: prevent P2025 if two requests race on the same refresh token
+    const deleted = await prisma.refreshToken.deleteMany({
         where: {id: stored.id}
     });
+    if(deleted.count === 0) {
+        clearRefreshCookie(res);
+        throw new AppError(401, "Refresh token already used");
+    }
     const accessToken = await issueSessionTokens(stored.userId, res);
 
     return res.status(200).json({token: accessToken});

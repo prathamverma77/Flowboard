@@ -2,8 +2,6 @@ import type { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 
-const JWT_SECRET = process.env.JWT_SECRET || "flowboard_jwt_secret_dev_123";
-
 // Extend express Request type to include userId
 export interface AuthRequest extends Request {
     userId?: string;
@@ -27,7 +25,12 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
 
     try {
         // 2. Verify signature and expiration
-        const decoded = jwt.verify(token, env.JWT_SECRET) as { userId: string };
+        const decoded = jwt.verify(token, env.JWT_SECRET) as { userId?: unknown };
+        if (typeof decoded.userId !== "string" || !decoded.userId) {
+            return res.status(401).json({
+                error: "invalid or expired token"
+            });
+        }
 
         // 3. Attach userId so downstream route handlers know who the user is 
         req.userId = decoded.userId;
