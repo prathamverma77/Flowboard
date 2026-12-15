@@ -26,3 +26,13 @@ export function computeFractionalPosition(
 export function getNextAppendPosition(lastPosition?: number | null): number {
   return lastPosition != null ? lastPosition + POSITION_GAP : POSITION_GAP;
 }
+
+export function needsPositionRebalance(
+  prevPosition?: number | null,
+  nextPosition?: number | null
+): boolean {
+  if (prevPosition == null || nextPosition == null) {
+    return false;
+  }
+  return Math.abs(nextPosition - prevPosition) < 1e-6;
+}

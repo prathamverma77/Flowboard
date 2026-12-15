@@ -7,6 +7,7 @@ import { invalidateOrgBoardsCache } from "../lib/cache";
 import {
   computeFractionalPosition,
   getNextAppendPosition,
+  needsPositionRebalance,
 } from "../lib/ordering";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import {
@@ -282,7 +283,16 @@ router.put("/issue", async (req: AuthRequest, res) => {
     include: issuePreviewInclude,
   });
 
-  if (assigneeId !== undefined && assigneeId !== existing.assigneeId) {
+  const assigneeChanged =
+    assigneeId !== undefined && assigneeId !== existing.assigneeId;
+  const fieldsChanged =
+    title !== undefined ||
+    description !== undefined ||
+    priority !== undefined ||
+    dueDate !== undefined ||
+    labelIds !== undefined;
+
+  if (assigneeChanged) {
     void logActivity({
       boardId: existing.boardId,
       issueId: existing.id,
@@ -301,7 +311,8 @@ router.put("/issue", async (req: AuthRequest, res) => {
         link: `/orgs/${existing.board.orgId}/boards/${existing.boardId}`,
       });
     }
-  } else {
+  }
+  if (fieldsChanged || !assigneeChanged) {
     void logActivity({
       boardId: existing.boardId,
       issueId: existing.id,
@@ -364,10 +375,40 @@ router.put("/issue/move", async (req: AuthRequest, res) => {
         throw new AppError(400, "Neighbor issues must belong to destination section");
       }
 
-      newPosition = computeFractionalPosition(
-        prevIssue?.position,
-        nextIssue?.position
-      );
+      if (
+        needsPositionRebalance(prevIssue?.position, nextIssue?.position)
+      ) {
+        const sectionIssues = await prisma.issue.findMany({
+          where: { sectionId: toSectionId, id: { not: issueId } },
+          orderBy: { position: "asc" },
+          select: { id: true },
+        });
+
+        const rebalanced = sectionIssues.map((item, idx) => ({
+          id: item.id,
+          position: (idx + 1) * 1000,
+        }));
+
+        await prisma.$transaction(
+          rebalanced.map((item) =>
+            prisma.issue.update({
+              where: { id: item.id },
+              data: { position: item.position },
+            })
+          )
+        );
+
+        const posMap = new Map(rebalanced.map((item) => [item.id, item.position]));
+        newPosition = computeFractionalPosition(
+          prevIssueId ? (posMap.get(prevIssueId) ?? prevIssue?.position) : null,
+          nextIssueId ? (posMap.get(nextIssueId) ?? nextIssue?.position) : null
+        );
+      } else {
+        newPosition = computeFractionalPosition(
+          prevIssue?.position,
+          nextIssue?.position
+        );
+      }
     } else {
       // Dropped onto column without neighbors -> append at end of destination column
       const lastInTarget = await prisma.issue.findFirst({

@@ -77,7 +77,8 @@ router.get("/boards", async (req: AuthRequest, res) => {
     if (isUnfiltered) {
       const cachedBoards = await cacheGetJson<unknown[]>(cacheKey);
       if (cachedBoards) {
-        return res.status(200).json({ boards: cachedBoards, cached: true });
+        res.setHeader("X-Cache", "HIT");
+        return res.status(200).json({ boards: cachedBoards });
       }
     }
 
@@ -120,6 +121,7 @@ router.get("/boards", async (req: AuthRequest, res) => {
 
     if (isUnfiltered) {
       void cacheSetJson(cacheKey, boards, BOARDS_CACHE_TTL_SEC);
+      res.setHeader("X-Cache", "MISS");
     }
 
     return res.status(200).json({ boards });

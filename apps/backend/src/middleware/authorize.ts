@@ -46,7 +46,7 @@ export async function requireOrgRole(
     }
     
     if(!allowedRoles.includes(membership.role)) {
-        throw new AppError(403, "Insufficient premissions for this action");
+        throw new AppError(403, "Insufficient permissions for this action");
     }
 
     return membership;
