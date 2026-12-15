@@ -28,6 +28,11 @@ export type WsPubSubPayload =
       boardId: string;
       excludeConnectionId: string;
       message: ServerToClientMessage;
+    }
+  | {
+      kind: "force_leave_org";
+      userId: string;
+      boardIds: string[];
     };
 
 let pubClient: Redis | null = null;

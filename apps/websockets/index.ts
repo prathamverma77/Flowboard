@@ -143,6 +143,11 @@ initWsPubSub((payload) => {
       payload.message,
       payload.excludeConnectionId
     );
+    return;
+  }
+
+  if (payload.kind === "force_leave_org") {
+    roomManager.evictUserFromBoards(payload.userId, payload.boardIds);
   }
 });
 

@@ -4,6 +4,7 @@ import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { parseInput, updateProfileSchema } from "../schemas";
 import { getAuthUserId } from "../middleware/authorize";
+import { invalidateOrgBoardsCache } from "../lib/cache";
 
 const router = Router();
 router.use(authMiddleware);
@@ -62,6 +63,14 @@ router.patch("/me", async(req: AuthRequest, res)=>{
             isVerified: true,
         },
     });
+
+    const memberships = await prisma.membership.findMany({
+        where: { userId },
+        select: { orgId: true },
+    });
+    for (const m of memberships) {
+        void invalidateOrgBoardsCache(m.orgId);
+    }
 
     return res.status(200).json({
         message:"Profile updated", user:updated

@@ -31,6 +31,11 @@ type InternalBroadcastBody =
       kind: "user_notification";
       userId: string;
       notification: NotificationPayload;
+    }
+  | {
+      kind: "force_leave_org";
+      userId: string;
+      boardIds: string[];
     };
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
@@ -147,6 +152,23 @@ export async function handleInternalHttpRequest(
       notification: body.notification,
     });
 
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  // 3. Evict a removed/deleted org member from active board rooms immediately
+  if (body.kind === "force_leave_org") {
+    if (
+      typeof body.userId !== "string" ||
+      !body.userId ||
+      !Array.isArray(body.boardIds) ||
+      !body.boardIds.every((id) => typeof id === "string" && id.length > 0)
+    ) {
+      sendJson(res, 400, { error: "Invalid force_leave_org payload" });
+      return;
+    }
+
+    roomManager.evictUserFromBoards(body.userId, body.boardIds);
     sendJson(res, 200, { ok: true });
     return;
   }

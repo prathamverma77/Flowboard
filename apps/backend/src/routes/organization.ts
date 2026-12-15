@@ -8,6 +8,7 @@ import {
   invalidateMembershipCache,
   invalidateOrgBoardsCache,
 } from "../lib/cache";
+import { emitForceLeaveOrg } from "../lib/realtime";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import { getAuthUserId, requireOrgRole } from "../middleware/authorize";
 import { AppError } from "../middleware/errorHandler";
@@ -84,9 +85,24 @@ router.delete("/organization", async (req: AuthRequest, res) => {
 
   await requireOrgRole(userId, orgId, ["OWNER"]);
 
+  const [orgMembers, orgBoards] = await Promise.all([
+    prisma.membership.findMany({
+      where: { orgId },
+      select: { userId: true },
+    }),
+    prisma.board.findMany({
+      where: { orgId },
+      select: { id: true },
+    }),
+  ]);
+
   await prisma.organization.delete({ where: { id: orgId } });
   void invalidateOrgBoardsCache(orgId);
-  void invalidateMembershipCache(userId, orgId);
+  const boardIds = orgBoards.map((b) => b.id);
+  for (const m of orgMembers) {
+    void invalidateMembershipCache(m.userId, orgId);
+    void emitForceLeaveOrg({ userId: m.userId, boardIds });
+  }
   return res.status(200).json({
     message: "Organization deleted successfully",
   });
@@ -449,6 +465,14 @@ router.delete("/membership", async (req: AuthRequest, res) => {
   });
 
   void invalidateMembershipCache(targetUserId, orgId);
+  const orgBoards = await prisma.board.findMany({
+    where: { orgId },
+    select: { id: true },
+  });
+  void emitForceLeaveOrg({
+    userId: targetUserId,
+    boardIds: orgBoards.map((b) => b.id),
+  });
 
   return res.status(200).json({
     message: "Member removed successfully",

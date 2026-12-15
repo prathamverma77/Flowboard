@@ -149,6 +149,33 @@ class RoomManager {
             }
         }
     }
+
+    evictUserFromBoards(userId: string, boardIds: string[]): void {
+        const sockets = this.userSockets.get(userId);
+        if(!sockets) {
+            return;
+        }
+
+        for(const boardId of boardIds) {
+            for(const socket of sockets) {
+                if(!socket.joinedBoards.has(boardId)) continue;
+
+                const {wentOffline} = this.leaveRoom(boardId, socket);
+                this.send(socket, {
+                    type: "error",
+                    message: "Your access to this workspace was revoked",
+                });
+
+                if(wentOffline) {
+                    this.broadcast(boardId, {
+                        type: "user_left",
+                        boardId,
+                        userId,
+                    });
+                }
+            }
+        }
+    }
 }
 
 export const roomManager = new RoomManager();

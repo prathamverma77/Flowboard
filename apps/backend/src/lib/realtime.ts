@@ -99,3 +99,18 @@ export async function emitUserNotification({
     notification,
   });
 }
+
+export async function emitForceLeaveOrg({
+  userId,
+  boardIds,
+}: {
+  userId: string;
+  boardIds: string[];
+}): Promise<void> {
+  if (boardIds.length === 0) return;
+  await publishRealtimePayload({
+    kind: "force_leave_org",
+    userId,
+    boardIds,
+  });
+}
