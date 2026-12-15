@@ -3,18 +3,17 @@ import {RedisStore, type RedisReply} from "rate-limit-redis";
 import { getRedisClient, getRateLimitRedisClient } from "../lib/redis";
 
 function buildStore(prefix: string) {
-    const redis = getRedisClient();
+    const redis = getRateLimitRedisClient();
     if(!redis) {
         return undefined;
     }
 
     return new RedisStore({
         prefix,
-        sendCommand: (command: string, ...args: string[]) =>
-            redis.call(command,...args) as Promise<RedisReply>,
+        sendCommand: (command: string, ...args: string[])=>
+            redis.call(command, ...args) as Promise<RedisReply>,
     });
 }
-
 
 
 export const authLimiter = rateLimit({
@@ -47,15 +46,3 @@ export const apiLimiter = rateLimit({
     message: {error: "Too many requests, please slow down"},
 });
 
-function buildStore(prefix: string) {
-    const redis = getRateLimitRedisClient();
-    if(!redis) {
-        return undefined;
-    }
-
-    return new RedisStore({
-        prefix,
-        sendCommand: (command: string, ...args: string[])=>
-            redis.call(command, ...args) as Promise<RedisReply>,
-    });
-}

@@ -17,6 +17,7 @@ import labelRoutes from "./src/routes/labels";
 import notificationRoutes from "./src/routes/notifications";
 
 const app = express();
+app.set("trust proxy", 1);
 
 app.use(helmet());
 app.use(
