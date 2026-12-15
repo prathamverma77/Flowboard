@@ -33,6 +33,21 @@ const PRIORITY_BADGE: Record<Priority, string> = {
   URGENT: "bg-rose-100 text-rose-700",
 };
 
+const BOARD_RELOAD_EVENTS = new Set<string>([
+  "board:updated",
+  "section:created",
+  "section:updated",
+  "section:reordered",
+  "section:deleted",
+  "issue:created",
+  "issue:updated",
+  "issue:moved",
+  "issue:deleted",
+  "comment:created",
+  "comment:updated",
+  "comment:deleted",
+]);
+
 export default function BoardPage() {
   const { orgId, boardId } = useParams<{ orgId: string; boardId: string }>();
   const { user } = useAuth();
@@ -144,7 +159,11 @@ export default function BoardPage() {
         return;
       }
 
-      if ("boardId" in msg && msg.boardId === boardId) {
+      if (
+        BOARD_RELOAD_EVENTS.has(msg.type) &&
+        "boardId" in msg &&
+        msg.boardId === boardId
+      ) {
         void loadBoard();
       }
     });
@@ -401,9 +420,6 @@ export default function BoardPage() {
           board?.sections.map((section, colIdx) => (
             <div
               key={section.id}
-              draggable
-              onDragStart={() => setDraggedSectionId(section.id)}
-              onDragEnd={() => setDraggedSectionId(null)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
@@ -415,7 +431,12 @@ export default function BoardPage() {
               }}
               className="flex w-80 shrink-0 flex-col rounded-2xl border border-slate-200/80 bg-slate-200/60 p-3"
             >
-              <div className="mb-3 flex cursor-grab items-center justify-between px-1">
+              <div
+                draggable
+                onDragStart={() => setDraggedSectionId(section.id)}
+                onDragEnd={() => setDraggedSectionId(null)}
+                className="mb-3 flex cursor-grab items-center justify-between px-1"
+              >
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold text-slate-800">
                     {section.title}

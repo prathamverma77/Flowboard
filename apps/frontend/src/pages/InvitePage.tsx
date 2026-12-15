@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
 
 export default function InvitePage() {
-  const { token: authToken, user } = useAuth();
+  const { token: authToken, user, signout } = useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -79,6 +79,16 @@ export default function InvitePage() {
               <div className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
                 {error}
               </div>
+            )}
+
+            {error && (
+              <button
+                type="button"
+                onClick={() => void signout()}
+                className="mt-3 text-xs font-medium text-indigo-600 hover:text-indigo-700"
+              >
+                Switch account
+              </button>
             )}
 
             <button

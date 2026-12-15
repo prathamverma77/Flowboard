@@ -42,7 +42,11 @@ export default function AuthPage({
 
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/orgs";
+  const rawRedirect = searchParams.get("redirect") || "/orgs";
+  const redirectTo =
+    rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
+      ? rawRedirect
+      : "/orgs";
 
   const [step, setStep] = useState<AuthStep>(mode);
   const [name, setName] = useState("");
