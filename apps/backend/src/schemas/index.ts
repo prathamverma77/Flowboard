@@ -4,15 +4,35 @@ export function parseInput<T>(schema: z.ZodType<T>, data: unknown): T {
   return schema.parse(data);
 }
 
+const normalizedEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email("Valid email is required");
+
+const safeHttpUrl = z
+  .string()
+  .trim()
+  .url("Valid URL is required")
+  .refine(
+    (val) => val.startsWith("https://") || val.startsWith("http://"),
+    "Avatar URL must start with http:// or https://"
+  );
+
+const uniqueLabelIds = z
+  .array(z.string().min(1))
+  .transform((ids) => Array.from(new Set(ids)))
+  .optional();
+
 // Auth
 export const signupSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
   password: z.string().min(6, "Password must be at least 6 characters"),
   name: z.string().trim().min(1).max(80).optional(),
 });
 
 export const signinSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
   password: z.string().min(1, "Password is required"),
 });
 
@@ -74,7 +94,7 @@ export const createIssueSchema = z.object({
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
   dueDate: z.string().datetime().nullable().optional(),
   assigneeId: z.string().min(1).nullable().optional(),
-  labelIds: z.array(z.string().min(1)).optional(),
+  labelIds: uniqueLabelIds,
   boardId: z.string().min(1, "boardId is required"),
   sectionId: z.string().min(1, "sectionId is required"),
 });
@@ -95,7 +115,7 @@ export const updateIssueSchema = z.object({
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
   dueDate: z.string().datetime().nullable().optional(),
   assigneeId: z.string().min(1).nullable().optional(),
-  labelIds: z.array(z.string().min(1)).optional(),
+  labelIds: uniqueLabelIds,
 });
 
 export const moveIssueSchema = z.object({
@@ -123,12 +143,12 @@ export const updateCommentSchema = z.object({
 
 // Phase 2: OTP, Google OAuth, Password Reset & Profile
 export const verifyOtpSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
   code: z.string().trim().regex(/^\d{6}$/, "OTP must be a 6-digit code"),
 });
 
 export const resendOtpSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
 });
 
 export const googleAuthSchema = z.object({
@@ -136,18 +156,18 @@ export const googleAuthSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
 });
 
 export const resetPasswordSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
   code: z.string().trim().regex(/^\d{6}$/, "OTP must be a 6-digit code"),
   newPassword: z.string().min(6, "Password must be at least 6 characters"),
 });
 
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty").max(80).optional(),
-  avatarUrl: z.string().url("Valid URL is required").nullable().optional(),
+  avatarUrl: safeHttpUrl.nullable().optional(),
 });
 
 
@@ -163,7 +183,7 @@ export const orgIdBodySchema = z.object({
 });
 
 export const inviteSchema = z.object({
-  email: z.string().trim().email("Valid email is required"),
+  email: normalizedEmail,
   orgId: z.string().min(1, "orgId is required"),
   role: z.enum(["ADMIN", "MEMBER"]).default("MEMBER"),
 });

@@ -29,6 +29,10 @@ export async function issueSessionTokens(userId: string, res: Response): Promise
         Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
     );
 
+    await prisma.refreshToken.deleteMany({
+        where: {userId, expiresAt: {lt: new Date()}},
+    });
+    
     await prisma.refreshToken.create({
         data: {
             tokenHash: hashToken(rawRefreshToken),
