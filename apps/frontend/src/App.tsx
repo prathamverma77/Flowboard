@@ -6,11 +6,17 @@ import AuthPage from "./pages/AuthPage";
 import BoardPage from "./pages/BoardPage";
 import BoardsPage from "./pages/BoardsPage";
 import InvitePage from "./pages/InvitePage";
+import LandingPage from "./pages/LandingPage";
 import OrganizationPage from "./pages/OrganizationPage";
+import RootRoute, { AuthLoadingScreen } from "./routes/RootRoute";
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { token } = useAuth();
+  const { token, isInitializing } = useAuth();
   const location = useLocation();
+
+  if (isInitializing) {
+    return <AuthLoadingScreen />;
+  }
 
   if (!token) {
     const redirect = encodeURIComponent(`${location.pathname}${location.search}`);
@@ -20,7 +26,12 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 }
 
 function PublicOnlyRoute({ children }: { children: ReactNode }) {
-  const { token } = useAuth();
+  const { token, isInitializing } = useAuth();
+
+  if (isInitializing) {
+    return <AuthLoadingScreen />;
+  }
+
   if (token) {
     return <Navigate to="/orgs" replace />;
   }
@@ -30,6 +41,8 @@ function PublicOnlyRoute({ children }: { children: ReactNode }) {
 function AppRoutes() {
   return (
     <Routes>
+      <Route path="/" element={<RootRoute />} />
+      <Route path="/home" element={<LandingPage />} />
       <Route
         path="/signin"
         element={
@@ -80,7 +93,7 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route path="*" element={<Navigate to="/orgs" replace />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
