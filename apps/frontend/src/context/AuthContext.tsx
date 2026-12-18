@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -26,6 +27,7 @@ interface SignupResponse {
 interface AuthContextValue {
   user: User | null;
   token: string | null;
+  isInitializing: boolean;
   signin: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, name?: string) => Promise<SignupResponse>;
   verifyOtp: (email: string, code: string) => Promise<void>;
@@ -53,23 +55,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.getItem(TOKEN_STORAGE_KEY)
   );
   const [user, setUser] = useState<User | null>(readStoredUser);
+  const [isInitializing, setIsInitializing] = useState<boolean>(() =>
+    Boolean(localStorage.getItem(TOKEN_STORAGE_KEY))
+  );
+  const validatedTokenRef = useRef<string | null>(null);
 
   const saveSession = (data: AuthResponse) => {
     localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user));
+    validatedTokenRef.current = data.token;
     setToken(data.token);
     setUser(data.user);
+    setIsInitializing(false);
   };
 
   // Keep React state in sync when api.ts silently refreshes or expires session
   useEffect(() => {
     const onRefreshed = (e: Event) => {
       const nextToken = (e as CustomEvent<string>).detail;
-      if (nextToken) setToken(nextToken);
+      if (nextToken) {
+        validatedTokenRef.current = nextToken;
+        setToken(nextToken);
+        setIsInitializing(false);
+      }
     };
     const onExpired = () => {
+      validatedTokenRef.current = null;
       setToken(null);
       setUser(null);
+      setIsInitializing(false);
     };
 
     window.addEventListener("flowboard:token-refreshed", onRefreshed);
@@ -80,17 +94,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Hydrate latest user profile on startup if logged in
+  // Validate stored token and hydrate latest user profile once on startup
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      setIsInitializing(false);
+      return;
+    }
+
+    if (validatedTokenRef.current === token) {
+      setIsInitializing(false);
+      return;
+    }
+
     let active = true;
     apiFetch<{ user: User }>("/me")
       .then((res) => {
         if (!active) return;
+        const currentToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+        validatedTokenRef.current = currentToken;
         localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
         setUser(res.user);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          setIsInitializing(false);
+        }
+      });
     return () => {
       active = false;
     };
@@ -173,8 +203,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(USER_STORAGE_KEY);
+    validatedTokenRef.current = null;
     setToken(null);
     setUser(null);
+    setIsInitializing(false);
   };
 
   return (
@@ -182,6 +214,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         token,
+        isInitializing,
         signin,
         signup,
         verifyOtp,
