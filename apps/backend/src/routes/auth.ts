@@ -257,7 +257,7 @@ router.post("/forgot-password", otpLimiter, async(req, res) => {
     });
 });
 
-// Reset password route
+// Reset password route created
 router.post("/reset-password", authLimiter, async(req, res) =>{
     const {email, code, newPassword} = parseInput(resetPasswordSchema, req.body);
 

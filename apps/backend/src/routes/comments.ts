@@ -67,7 +67,7 @@ router.get("/comments", async (req: AuthRequest, res) => {
     return res.status(200).json({ comments });
 });
 
-// POST /comment - Add comment to an issue
+// POST /comment - Add comment to an issue route
 router.post("/comment", async (req: AuthRequest, res) => {
   const userId = getAuthUserId(req);
   const { issueId, content } = parseInput(createCommentSchema, req.body);

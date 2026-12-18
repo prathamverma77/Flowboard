@@ -25,7 +25,7 @@ router.get("/notifications", async(req: AuthRequest, res) => {
     return res.status(200).json({notifications, unreadCount});
 })
 
-//PATCH ROUTER TO MARK NOTIFICATION AS READ
+//PATCH ROUTER TO MARK NOTIFICATION AS READ ..
 router.patch("/notifications/read", async (req: AuthRequest, res) => {
     const userId = getAuthUserId(req);
     const {notificationId} = parseInput(
