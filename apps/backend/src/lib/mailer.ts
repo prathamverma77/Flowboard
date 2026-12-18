@@ -2,25 +2,84 @@ import nodemailer from "nodemailer";
 import type {OtpPurpose, Role} from "db";
 import { env } from "../config/env";
 
+const hasMailjetConfig = Boolean(env.MAILJET_API_KEY && env.MAILJET_SECRET_KEY);
 const hasSmtpConfig = Boolean(env.SMTP_USER && env.SMTP_PASS);
 
-const transporter = hasSmtpConfig
-    ? nodemailer.createTransport({
-        host: env.SMTP_HOST,
-        port: env.SMTP_PORT,
-        secure: env.SMTP_PORT === 465, 
-        auth: {
-            user: env.SMTP_USER,
-            pass: env.SMTP_PASS,
-        },
-    })
-: null;
+const transporter =
+    !hasMailjetConfig && hasSmtpConfig
+        ? nodemailer.createTransport({
+            host: env.SMTP_HOST,
+            port: env.SMTP_PORT,
+            secure: env.SMTP_PORT === 465,
+            connectionTimeout: 10_000,
+            auth: {
+                user: env.SMTP_USER,
+                pass: env.SMTP_PASS,
+            },
+        })
+        : null;
 
+function parseFromAddress(from: string): { Email: string; Name?: string } {
+    const match = from.match(/^(.*?)\s*<([^>]+)>$/);
+    if (match && match[2]) {
+        const name = match[1]?.trim();
+        const email = match[2].trim();
+        return name ? { Email: email, Name: name } : { Email: email };
+    }
+    return { Email: from.trim() };
+}
+
+async function sendViaMailjet(to: string, subject: string, html: string, text: string) {
+    const credentials = Buffer.from(
+        `${env.MAILJET_API_KEY}:${env.MAILJET_SECRET_KEY}`
+    ).toString("base64");
+
+    const response = await fetch("https://api.mailjet.com/v3.1/send", {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Basic ${credentials}`,
+        },
+        body: JSON.stringify({
+            Messages: [
+                {
+                    From: parseFromAddress(env.EMAIL_FROM),
+                    To: [{ Email: to }],
+                    Subject: subject,
+                    HTMLPart: html,
+                    TextPart: text,
+                },
+            ],
+        }),
+        signal: AbortSignal.timeout(15_000),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+        Messages?: Array<{ Status?: string; Errors?: unknown }>;
+        ErrorMessage?: string;
+    };
+
+    const msgStatus = data.Messages?.[0]?.Status;
+    if (!response.ok || (msgStatus && msgStatus !== "success")) {
+        console.error("Mailjet API error:", response.status, JSON.stringify(data));
+        throw new Error("Failed to send email");
+    }
+}
 
 async function sendEmail(to: string, subject: string, html: string, devNote: string) {
+    if (hasMailjetConfig) {
+        try {
+            await sendViaMailjet(to, subject, html, devNote);
+            return;
+        } catch (err) {
+            console.error("Mailjet email error: ", err);
+            throw new Error("Failed to send email");
+        }
+    }
+
     if(!transporter) {
         if(env.IS_PROD) {
-            throw new Error("SMTP_USER and SMTP_PASS are required in production");
+            throw new Error("MAILJET_API_KEY/MAILJET_SECRET_KEY or SMTP credentials are required in production");
         }
         console.log(`\n[DEV MAILER] To: ${to} | Subject: ${subject}\n${devNote}\n`);
         return;
