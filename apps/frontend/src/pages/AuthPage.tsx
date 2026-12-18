@@ -168,7 +168,7 @@ export default function AuthPage({
         </div>
 
         <h1 className="mt-5 text-2xl font-bold text-slate-900">
-          {step === "signin" && "Welcome back 123"}
+          {step === "signin" && "Welcome Back"}
           {step === "signup" && "Create your workspace account"}
           {step === "verify-otp" && "Verify your email"}
           {step === "forgot" && "Reset your password"}
