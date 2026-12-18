@@ -1,4 +1,4 @@
-import Redis, { MaxRetriesPerRequestError } from "ioredis";
+import Redis from "ioredis";
 import { env } from "../config/env";
 import type {
   BoardMutationEventType,
@@ -72,8 +72,8 @@ export function initWsPubSub(
 
   subClient = pubClient.duplicate({
     enableOfflineQueue: true,
-    MaxRetriesPerRequest:null,
-  })
+    maxRetriesPerRequest: null,
+  });
   
 
   pubClient.on("error", (err) => console.error("WS Redis pub error:", err.message));

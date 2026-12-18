@@ -22,7 +22,7 @@ function getRequiredSecret(name: string, devFallback: string): string {
 }
 
 export const env = {
-  WS_PORT: Number(process.env.WS_PORT) || 3002,
+  WS_PORT: Number(process.env.WS_PORT || process.env.PORT) || 3002,
   NODE_ENV: process.env.NODE_ENV || "development",
   JWT_SECRET: getRequiredSecret("JWT_SECRET", "flowboard_jwt_secret_dev_123"),
   INTERNAL_WS_SECRET: getRequiredSecret(
