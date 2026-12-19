@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useAuth } from "./AuthContext";
-import { apiFetch } from "../lib/api";
+import { apiFetch, refreshAccessToken } from "../lib/api";
 import type {
   AppNotification,
   IncomingWsMessage,
@@ -28,6 +28,7 @@ interface RealtimeContextValue {
   unreadCount: number;
   joinBoard: (boardId: string) => void;
   leaveBoard: (boardId: string) => void;
+  clearWsError: () => void;
   emitDragging: (boardId: string, issueId: string, isDragging: boolean) => void;
   emitTyping: (boardId: string, issueId: string, isTyping: boolean) => void;
   subscribe: (listener: MessageListener) => () => void;
@@ -76,6 +77,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     let isUnmounted = false;
     let reconnectTimer: number | undefined;
+    let attempt = 0;
 
     const connect = () => {
       if (isUnmounted) return;
@@ -87,7 +89,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
       ws.onopen = () => {
         if (isUnmounted) return;
+        attempt = 0;
         setWsStatus("connected");
+        setWsError(null);
         // Auto-rejoin active board room after reconnect
         if (activeBoardRef.current) {
           ws.send(
@@ -132,7 +136,21 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         if (isUnmounted) return;
         setWsStatus("disconnected");
         setOnlineUsers([]);
-        reconnectTimer = window.setTimeout(connect, 2500);
+        const delayMs = Math.min(2500 * Math.pow(2, attempt), 30_000);
+        attempt += 1;
+
+        const scheduleReconnect = async () => {
+          // If reconnect keeps failing, refresh the 15m JWT before retrying
+          if (attempt >= 2) {
+            const refreshed = await refreshAccessToken(true);
+            if (isUnmounted || refreshed) return;
+          }
+          if (!isUnmounted) {
+            reconnectTimer = window.setTimeout(connect, delayMs);
+          }
+        };
+
+        void scheduleReconnect();
       };
 
       ws.onerror = () => {
@@ -209,6 +227,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const clearWsError = useCallback(() => {
+    setWsError(null);
+  }, []);
+
   const markNotificationRead = useCallback(async (notificationId?: string) => {
     await apiFetch("/notifications/read", {
       method: "PATCH",
@@ -236,6 +258,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         unreadCount,
         joinBoard,
         leaveBoard,
+        clearWsError,
         emitDragging,
         emitTyping,
         subscribe,

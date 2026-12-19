@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Kanban, KeyRound, MailCheck } from "lucide-react";
+import { Eye, EyeOff, Kanban, KeyRound, MailCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { ApiError } from "../lib/api";
 
@@ -52,6 +52,7 @@ export default function AuthPage({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,39 +61,71 @@ export default function AuthPage({
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
 
+  const clearTransientInputs = () => {
+    setPassword("");
+    setOtp("");
+    setShowPassword(false);
+  };
+
   useEffect(() => {
     setStep(mode);
+    clearTransientInputs();
     setError(null);
     setNotice(null);
   }, [mode]);
 
-  // Render Google Sign-In button when GSI script + client ID are ready
+  // Render Google Sign-In button when GSI script + client ID are ready (retries if async script loads late)
   useEffect(() => {
     if (!googleClientId || (step !== "signin" && step !== "signup")) return;
-    if (!googleBtnRef.current || !window.google?.accounts?.id) return;
 
-    window.google.accounts.id.initialize({
-      client_id: googleClientId,
-      callback: (response) => {
-        if (!response.credential) return;
-        setLoading(true);
-        setError(null);
-        googleSignin(response.credential)
-          .then(() => navigate(redirectTo, { replace: true }))
-          .catch((err) =>
-            setError(err instanceof Error ? err.message : "Google sign in failed")
-          )
-          .finally(() => setLoading(false));
-      },
-    });
+    let rendered = false;
+    let attempts = 0;
 
-    googleBtnRef.current.innerHTML = "";
-    window.google.accounts.id.renderButton(googleBtnRef.current, {
-      theme: "outline",
-      size: "large",
-      width: 340,
-      text: "continue_with",
-    });
+    const tryRenderGoogleButton = () => {
+      if (rendered || !googleBtnRef.current || !window.google?.accounts?.id) {
+        return false;
+      }
+
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: (response) => {
+          if (!response.credential) return;
+          setLoading(true);
+          setError(null);
+          googleSignin(response.credential)
+            .then(() => navigate(redirectTo, { replace: true }))
+            .catch((err) =>
+              setError(
+                err instanceof Error ? err.message : "Google sign in failed"
+              )
+            )
+            .finally(() => setLoading(false));
+        },
+      });
+
+      googleBtnRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "outline",
+        size: "large",
+        width: 340,
+        text: "continue_with",
+      });
+      rendered = true;
+      return true;
+    };
+
+    if (tryRenderGoogleButton()) return;
+
+    const timer = window.setInterval(() => {
+      attempts += 1;
+      if (tryRenderGoogleButton() || attempts >= 40) {
+        window.clearInterval(timer);
+      }
+    }, 150);
+
+    return () => {
+      window.clearInterval(timer);
+    };
   }, [googleClientId, googleSignin, navigate, redirectTo, step]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -112,25 +145,30 @@ export default function AuthPage({
           name.trim() || undefined
         );
         setEmail(res.email);
-        setNotice("We sent a 6-digit verification code to your email.");
+        setNotice(
+          "We sent a 6-digit verification code to your email (check Spam if you don't see it)."
+        );
         setStep("verify-otp");
       } else if (step === "verify-otp") {
         await verifyOtp(email.trim(), otp.trim());
         navigate(redirectTo, { replace: true });
       } else if (step === "forgot") {
         await forgotPassword(email.trim());
-        setNotice("If an account exists, a 6-digit reset OTP has been sent.");
+        clearTransientInputs();
+        setNotice(
+          "If an account exists, a 6-digit reset OTP has been sent (check Spam if you don't see it)."
+        );
         setStep("reset");
       } else if (step === "reset") {
         await resetPassword(email.trim(), otp.trim(), password);
-        setPassword("");
-        setOtp("");
+        clearTransientInputs();
         setNotice("Password reset! Sign in with your new password.");
         setStep("signin");
       }
     } catch (err) {
       if (err instanceof ApiError && err.needsVerification) {
         if (err.email) setEmail(err.email);
+        clearTransientInputs();
         setNotice("Your email is not verified yet. Enter your OTP or resend.");
         setStep("verify-otp");
       } else {
@@ -146,7 +184,9 @@ export default function AuthPage({
     setNotice(null);
     try {
       await resendOtp(email.trim());
-      setNotice("A fresh 6-digit OTP has been sent.");
+      setNotice(
+        "A fresh 6-digit OTP has been sent (check Spam if you don't see it)."
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to resend OTP");
     }
@@ -179,7 +219,9 @@ export default function AuthPage({
             ? `Enter the 6-digit code sent to ${email}`
             : step === "forgot"
               ? "We'll email you a 6-digit reset OTP."
-              : "Real-time collaborative Kanban for modern teams."}
+              : step === "reset"
+                ? `Enter the 6-digit code sent to ${email || "your email"} and choose a new password.`
+                : "Real-time collaborative Kanban for modern teams."}
         </p>
 
         {notice && (
@@ -203,9 +245,11 @@ export default function AuthPage({
               </label>
               <input
                 type="text"
+                name="name"
+                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Pratham Verma"
+                placeholder="Enter your full name"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
               />
             </div>
@@ -218,9 +262,11 @@ export default function AuthPage({
               </label>
               <input
                 type="email"
+                name="email"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
+                placeholder="you@example.com"
                 required
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
               />
@@ -233,14 +279,17 @@ export default function AuthPage({
                 6-Digit OTP Code
               </label>
               <input
+                key={`${step}-otp`}
                 type="text"
+                name="otp"
+                autoComplete="one-time-code"
                 inputMode="numeric"
                 maxLength={6}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-                placeholder="123456"
+                placeholder="Enter 6-digit code"
                 required
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-lg tracking-[0.4em] focus:border-indigo-500 focus:outline-none"
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-lg tracking-[0.4em] placeholder:tracking-normal placeholder:font-sans placeholder:text-sm focus:border-indigo-500 focus:outline-none"
               />
             </div>
           )}
@@ -254,22 +303,52 @@ export default function AuthPage({
                 {step === "signin" && (
                   <button
                     type="button"
-                    onClick={() => setStep("forgot")}
+                    onClick={() => {
+                      clearTransientInputs();
+                      setError(null);
+                      setNotice(null);
+                      setStep("forgot");
+                    }}
                     className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
                   >
                     Forgot password?
                   </button>
                 )}
               </div>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min 6 characters"
-                minLength={6}
-                required
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-              />
+              <div className="relative mt-1">
+                <input
+                  key={`${step}-password`}
+                  type={showPassword ? "text" : "password"}
+                  name={step === "signin" ? "password" : "new-password"}
+                  autoComplete={
+                    step === "signin" ? "current-password" : "new-password"
+                  }
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    step === "reset"
+                      ? "Enter new password (min 6 chars)"
+                      : step === "signup"
+                        ? "Create password (min 6 chars)"
+                        : "Enter your password"
+                  }
+                  minLength={6}
+                  required
+                  className="w-full rounded-lg border border-slate-300 py-2 pr-10 pl-3 text-sm focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-600"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
             </div>
           )}
 

@@ -22,7 +22,9 @@ export class ApiError extends Error {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(
+  clearOnUnauthorized = false
+): Promise<string | null> {
   if (refreshPromise) {
     return refreshPromise;
   }
@@ -35,6 +37,9 @@ async function refreshAccessToken(): Promise<string | null> {
       });
 
       if (!res.ok) {
+        if (clearOnUnauthorized && res.status === 401) {
+          clearStoredSession();
+        }
         return null;
       }
 
