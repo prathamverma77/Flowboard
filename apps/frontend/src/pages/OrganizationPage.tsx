@@ -11,6 +11,7 @@ import {
   UserMinus,
   Users,
 } from "lucide-react";
+import ConfirmDialog from "../components/ConfirmDialog";
 import Navbar, { UserAvatar } from "../components/Navbar";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/api";
@@ -26,6 +27,7 @@ export default function OrganizationPage() {
   // Create org form
   const [orgName, setOrgName] = useState("");
   const [orgDesc, setOrgDesc] = useState("");
+  const [creatingOrg, setCreatingOrg] = useState(false);
 
   // Selected org for Team & Invites panel
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(null);
@@ -33,6 +35,10 @@ export default function OrganizationPage() {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"ADMIN" | "MEMBER">("MEMBER");
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [confirmDeleteOrg, setConfirmDeleteOrg] =
+    useState<Organization | null>(null);
+  const [deletingOrg, setDeletingOrg] = useState(false);
 
   const loadOrgs = useCallback(async () => {
     try {
@@ -79,8 +85,9 @@ export default function OrganizationPage() {
 
   const handleCreateOrg = async (e: FormEvent) => {
     e.preventDefault();
-    if (!orgName.trim()) return;
+    if (!orgName.trim() || creatingOrg) return;
     setError(null);
+    setCreatingOrg(true);
     try {
       await apiFetch("/organization", {
         method: "POST",
@@ -95,40 +102,54 @@ export default function OrganizationPage() {
       await loadOrgs();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create workspace");
+    } finally {
+      setCreatingOrg(false);
     }
   };
 
-  const handleDeleteOrg = async (orgId: string) => {
+  const handleDeleteOrg = async () => {
+    if (!confirmDeleteOrg) return;
+    setDeletingOrg(true);
     try {
       await apiFetch("/organization", {
         method: "DELETE",
-        body: JSON.stringify({ orgId }),
+        body: JSON.stringify({ orgId: confirmDeleteOrg.id }),
       });
-      if (selectedOrg?.id === orgId) setSelectedOrg(null);
+      if (selectedOrg?.id === confirmDeleteOrg.id) setSelectedOrg(null);
+      setConfirmDeleteOrg(null);
       await loadOrgs();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete workspace");
+      setConfirmDeleteOrg(null);
+    } finally {
+      setDeletingOrg(false);
     }
   };
 
   const handleSendInvite = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedOrg || !inviteEmail.trim()) return;
+    if (!selectedOrg || !inviteEmail.trim() || sendingInvite) return;
     setError(null);
+    setSendingInvite(true);
     try {
+      const targetEmail = inviteEmail.trim();
       await apiFetch("/invite", {
         method: "POST",
         body: JSON.stringify({
           orgId: selectedOrg.id,
-          email: inviteEmail.trim(),
+          email: targetEmail,
           role: inviteRole,
         }),
       });
-      setToast(`Invitation email sent to ${inviteEmail.trim()}`);
+      setToast(
+        `Invitation email sent to ${targetEmail}. Ask them to check Spam if it doesn't appear in Primary.`
+      );
       setInviteEmail("");
       await loadTeamDetails(selectedOrg);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send invitation");
+    } finally {
+      setSendingInvite(false);
     }
   };
 
@@ -250,10 +271,11 @@ export default function OrganizationPage() {
           />
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            disabled={creatingOrg}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            Create Workspace
+            {creatingOrg ? "Creating..." : "Create Workspace"}
           </button>
         </form>
 
@@ -326,7 +348,7 @@ export default function OrganizationPage() {
                         {org.role === "OWNER" && (
                           <button
                             type="button"
-                            onClick={() => void handleDeleteOrg(org.id)}
+                            onClick={() => setConfirmDeleteOrg(org)}
                             className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                             title="Delete Organization"
                           >
@@ -399,10 +421,11 @@ export default function OrganizationPage() {
                       </select>
                       <button
                         type="submit"
-                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                        disabled={sendingInvite}
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                       >
                         <Mail className="h-3.5 w-3.5" />
-                        Invite
+                        {sendingInvite ? "Sending..." : "Invite"}
                       </button>
                     </div>
                   </form>
@@ -540,6 +563,16 @@ export default function OrganizationPage() {
           )}
         </div>
       </main>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteOrg)}
+        title="Delete organization?"
+        description={`"${confirmDeleteOrg?.name || "This organization"}" and all of its boards, columns, issues, and memberships will be permanently deleted.`}
+        confirmLabel="Delete Workspace"
+        busy={deletingOrg}
+        onCancel={() => setConfirmDeleteOrg(null)}
+        onConfirm={() => void handleDeleteOrg()}
+      />
     </div>
   );
 }

@@ -3,14 +3,18 @@ import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
+  Check,
   History,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
   Trash2,
   Wifi,
+  X,
 } from "lucide-react";
 import ActivityDrawer from "../components/ActivityDrawer";
+import ConfirmDialog from "../components/ConfirmDialog";
 import IssueModal from "../components/IssueModal";
 import Navbar, { UserAvatar } from "../components/Navbar";
 import { useAuth } from "../context/AuthContext";
@@ -53,6 +57,8 @@ export default function BoardPage() {
   const { user } = useAuth();
   const {
     wsStatus,
+    wsError,
+    clearWsError,
     onlineUsers,
     joinBoard,
     leaveBoard,
@@ -74,9 +80,19 @@ export default function BoardPage() {
 
   // UI state
   const [newSectionTitle, setNewSectionTitle] = useState("");
+  const [addingSection, setAddingSection] = useState(false);
   const [newIssueTitles, setNewIssueTitles] = useState<Record<string, string>>(
     {}
   );
+  const [addingIssueBySection, setAddingIssueBySection] = useState<
+    Record<string, boolean>
+  >({});
+  const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
+  const [editingSectionTitle, setEditingSectionTitle] = useState("");
+  const [savingSectionRename, setSavingSectionRename] = useState(false);
+  const [confirmDeleteSection, setConfirmDeleteSection] =
+    useState<Section | null>(null);
+  const [deletingSection, setDeletingSection] = useState(false);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(null);
   const [activityOpen, setActivityOpen] = useState(false);
 
@@ -108,18 +124,36 @@ export default function BoardPage() {
     }
   }, [boardId, filterAssigneeId, filterLabelId, filterPriority, orgId, search]);
 
+  // Reset stale board state when switching org or board routes
+  useEffect(() => {
+    setBoard(null);
+    setMembers([]);
+    setLabels([]);
+    setError(null);
+    setLoading(true);
+    setSelectedIssueId(null);
+    setActivityOpen(false);
+    setEditingSectionId(null);
+    setConfirmDeleteSection(null);
+  }, [orgId, boardId]);
+
   // Load org metadata (members & labels) once
   useEffect(() => {
     if (!orgId) return;
+    let active = true;
     Promise.all([
       apiFetch<{ members: OrgMember[] }>(`/organization/${orgId}/members`),
       apiFetch<{ labels: Label[] }>(`/labels?orgId=${orgId}`),
     ])
       .then(([mRes, lRes]) => {
+        if (!active) return;
         setMembers(mRes.members);
         setLabels(lRes.labels);
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [orgId]);
 
   useEffect(() => {
@@ -176,7 +210,8 @@ export default function BoardPage() {
 
   const handleAddSection = async (e: FormEvent) => {
     e.preventDefault();
-    if (!boardId || !newSectionTitle.trim()) return;
+    if (!boardId || !newSectionTitle.trim() || addingSection) return;
+    setAddingSection(true);
     try {
       await apiFetch("/section", {
         method: "POST",
@@ -186,25 +221,53 @@ export default function BoardPage() {
       await loadBoard();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add column");
+    } finally {
+      setAddingSection(false);
     }
   };
 
-  const handleDeleteSection = async (sectionId: string) => {
+  const handleRenameSection = async (sectionId: string) => {
+    const trimmed = editingSectionTitle.trim();
+    if (!trimmed || savingSectionRename) return;
+    setSavingSectionRename(true);
+    try {
+      await apiFetch("/section", {
+        method: "PUT",
+        body: JSON.stringify({ sectionId, title: trimmed }),
+      });
+      setEditingSectionId(null);
+      setEditingSectionTitle("");
+      await loadBoard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename column");
+    } finally {
+      setSavingSectionRename(false);
+    }
+  };
+
+  const handleDeleteSection = async () => {
+    if (!confirmDeleteSection) return;
+    setDeletingSection(true);
     try {
       await apiFetch("/section", {
         method: "DELETE",
-        body: JSON.stringify({ sectionId }),
+        body: JSON.stringify({ sectionId: confirmDeleteSection.id }),
       });
+      setConfirmDeleteSection(null);
       await loadBoard();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete column");
+      setConfirmDeleteSection(null);
+    } finally {
+      setDeletingSection(false);
     }
   };
 
   const handleAddIssue = async (e: FormEvent, sectionId: string) => {
     e.preventDefault();
     const title = (newIssueTitles[sectionId] || "").trim();
-    if (!boardId || !title) return;
+    if (!boardId || !title || addingIssueBySection[sectionId]) return;
+    setAddingIssueBySection((prev) => ({ ...prev, [sectionId]: true }));
     try {
       await apiFetch("/issue", {
         method: "POST",
@@ -214,6 +277,8 @@ export default function BoardPage() {
       await loadBoard();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create issue");
+    } finally {
+      setAddingIssueBySection((prev) => ({ ...prev, [sectionId]: false }));
     }
   };
 
@@ -404,6 +469,21 @@ export default function BoardPage() {
         </div>
       </div>
 
+      {wsError && (
+        <div className="mx-auto mt-4 flex w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+            <span>{wsError}</span>
+            <button
+              type="button"
+              onClick={clearWsError}
+              className="ml-4 text-amber-700 underline hover:text-amber-900"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div className="mx-auto mt-3 w-full max-w-7xl px-4">
           <div className="rounded-xl bg-rose-50 px-4 py-2 text-xs text-rose-700">
@@ -432,27 +512,80 @@ export default function BoardPage() {
               className="flex w-80 shrink-0 flex-col rounded-2xl border border-slate-200/80 bg-slate-200/60 p-3"
             >
               <div
-                draggable
+                draggable={editingSectionId !== section.id}
                 onDragStart={() => setDraggedSectionId(section.id)}
                 onDragEnd={() => setDraggedSectionId(null)}
-                className="mb-3 flex cursor-grab items-center justify-between px-1"
+                className="mb-3 flex cursor-grab items-center justify-between gap-2 px-1"
               >
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold text-slate-800">
-                    {section.title}
-                  </h2>
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500">
-                    {section.issues.length}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteSection(section.id)}
-                  className="rounded p-1 text-slate-400 hover:bg-white hover:text-rose-600"
-                  title="Delete column"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {editingSectionId === section.id ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleRenameSection(section.id);
+                    }}
+                    className="flex flex-1 items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      value={editingSectionTitle}
+                      onChange={(e) => setEditingSectionTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setEditingSectionId(null);
+                      }}
+                      autoFocus
+                      required
+                      className="w-full rounded-lg border border-indigo-300 bg-white px-2 py-1 text-xs font-semibold focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingSectionRename}
+                      title="Save column name"
+                      className="rounded p-1 text-emerald-600 hover:bg-white"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingSectionId(null)}
+                      title="Cancel"
+                      className="rounded p-1 text-slate-400 hover:bg-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-semibold text-slate-800">
+                        {section.title}
+                      </h2>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+                        {section.issues.length}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSectionId(section.id);
+                          setEditingSectionTitle(section.title);
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700"
+                        title="Rename column"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSection(section)}
+                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-rose-600"
+                        title="Delete column"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Cards */}
@@ -577,9 +710,10 @@ export default function BoardPage() {
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  disabled={Boolean(addingIssueBySection[section.id])}
+                  className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  Add
+                  {addingIssueBySection[section.id] ? "..." : "Add"}
                 </button>
               </form>
             </div>
@@ -600,10 +734,11 @@ export default function BoardPage() {
           />
           <button
             type="submit"
-            className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            disabled={addingSection}
+            className="inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Column
+            {addingSection ? "Adding..." : "Add Column"}
           </button>
         </form>
       </div>
@@ -626,6 +761,16 @@ export default function BoardPage() {
           onClose={() => setActivityOpen(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteSection)}
+        title="Delete column?"
+        description={`"${confirmDeleteSection?.title || "This column"}" and all ${confirmDeleteSection?.issues.length ?? 0} issue(s) inside it will be permanently deleted.`}
+        confirmLabel="Delete Column"
+        busy={deletingSection}
+        onCancel={() => setConfirmDeleteSection(null)}
+        onConfirm={() => void handleDeleteSection()}
+      />
     </div>
   );
 }

@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, FolderKanban, Plus, Tag, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  FolderKanban,
+  Pencil,
+  Plus,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
+import ConfirmDialog from "../components/ConfirmDialog";
 import Navbar from "../components/Navbar";
 import { apiFetch } from "../lib/api";
 import type { Board, Label } from "../types";
@@ -22,8 +32,17 @@ export default function BoardsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [boardTitle, setBoardTitle] = useState("");
+  const [creatingBoard, setCreatingBoard] = useState(false);
   const [labelName, setLabelName] = useState("");
   const [labelColor, setLabelColor] = useState("#6366f1");
+  const [creatingLabel, setCreatingLabel] = useState(false);
+  const [editingBoardId, setEditingBoardId] = useState<string | null>(null);
+  const [editingBoardTitle, setEditingBoardTitle] = useState("");
+  const [savingRename, setSavingRename] = useState(false);
+  const [confirmDeleteBoard, setConfirmDeleteBoard] = useState<Board | null>(
+    null
+  );
+  const [deletingBoard, setDeletingBoard] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!orgId) return;
@@ -42,13 +61,20 @@ export default function BoardsPage() {
   }, [orgId]);
 
   useEffect(() => {
+    setBoards([]);
+    setLabels([]);
+    setError(null);
+    setLoading(true);
+    setEditingBoardId(null);
+    setConfirmDeleteBoard(null);
     void loadData();
-  }, [loadData]);
+  }, [loadData, orgId]);
 
   const handleCreateBoard = async (e: FormEvent) => {
     e.preventDefault();
-    if (!orgId || !boardTitle.trim()) return;
+    if (!orgId || !boardTitle.trim() || creatingBoard) return;
     setError(null);
+    setCreatingBoard(true);
     try {
       await apiFetch("/board", {
         method: "POST",
@@ -58,25 +84,54 @@ export default function BoardsPage() {
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create board");
+    } finally {
+      setCreatingBoard(false);
     }
   };
 
-  const handleDeleteBoard = async (boardId: string) => {
+  const handleRenameBoard = async (boardId: string) => {
+    const trimmed = editingBoardTitle.trim();
+    if (!trimmed || savingRename) return;
+    setError(null);
+    setSavingRename(true);
+    try {
+      await apiFetch("/board", {
+        method: "PUT",
+        body: JSON.stringify({ boardId, title: trimmed }),
+      });
+      setEditingBoardId(null);
+      setEditingBoardTitle("");
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename board");
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
+  const handleDeleteBoard = async () => {
+    if (!confirmDeleteBoard) return;
+    setDeletingBoard(true);
     try {
       await apiFetch("/board", {
         method: "DELETE",
-        body: JSON.stringify({ boardId }),
+        body: JSON.stringify({ boardId: confirmDeleteBoard.id }),
       });
+      setConfirmDeleteBoard(null);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete board");
+      setConfirmDeleteBoard(null);
+    } finally {
+      setDeletingBoard(false);
     }
   };
 
   const handleCreateLabel = async (e: FormEvent) => {
     e.preventDefault();
-    if (!orgId || !labelName.trim()) return;
+    if (!orgId || !labelName.trim() || creatingLabel) return;
     setError(null);
+    setCreatingLabel(true);
     try {
       await apiFetch("/label", {
         method: "POST",
@@ -90,6 +145,8 @@ export default function BoardsPage() {
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create label");
+    } finally {
+      setCreatingLabel(false);
     }
   };
 
@@ -129,10 +186,11 @@ export default function BoardsPage() {
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              disabled={creatingBoard}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <Plus className="h-4 w-4" />
-              New Board
+              {creatingBoard ? "Creating..." : "New Board"}
             </button>
           </form>
         </div>
@@ -167,20 +225,77 @@ export default function BoardsPage() {
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <Link
-                        to={`/orgs/${orgId}/boards/${b.id}`}
-                        className="text-base font-semibold text-slate-900 hover:text-indigo-600"
-                      >
-                        {b.title}
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteBoard(b.id)}
-                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        title="Delete board"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {editingBoardId === b.id ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameBoard(b.id);
+                          }}
+                          className="flex flex-1 items-center gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            value={editingBoardTitle}
+                            onChange={(e) =>
+                              setEditingBoardTitle(e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setEditingBoardId(null);
+                              }
+                            }}
+                            autoFocus
+                            required
+                            className="w-full rounded-lg border border-indigo-300 px-2.5 py-1 text-sm font-medium focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingRename}
+                            title="Save title"
+                            className="rounded p-1 text-emerald-600 hover:bg-emerald-50"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingBoardId(null)}
+                            title="Cancel"
+                            className="rounded p-1 text-slate-400 hover:bg-slate-100"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <Link
+                            to={`/orgs/${orgId}/boards/${b.id}`}
+                            className="text-base font-semibold text-slate-900 hover:text-indigo-600"
+                          >
+                            {b.title}
+                          </Link>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBoardId(b.id);
+                                setEditingBoardTitle(b.title);
+                              }}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              title="Rename board"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBoard(b)}
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              title="Delete board"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                     <p className="mt-2 text-xs text-slate-500">
                       {b.sections.length} columns • {totalIssues} issues
@@ -241,9 +356,10 @@ export default function BoardsPage() {
             </div>
             <button
               type="submit"
-              className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              disabled={creatingLabel}
+              className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
-              Add Label
+              {creatingLabel ? "Adding..." : "Add Label"}
             </button>
           </form>
 
@@ -271,6 +387,16 @@ export default function BoardsPage() {
           </div>
         </section>
       </main>
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteBoard)}
+        title="Delete board?"
+        description={`"${confirmDeleteBoard?.title || "This board"}" and all of its columns and issues will be permanently deleted.`}
+        confirmLabel="Delete Board"
+        busy={deletingBoard}
+        onCancel={() => setConfirmDeleteBoard(null)}
+        onConfirm={() => void handleDeleteBoard()}
+      />
     </div>
   );
 }

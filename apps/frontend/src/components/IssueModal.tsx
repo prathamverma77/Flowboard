@@ -12,6 +12,7 @@ import type {
   Priority,
 } from "../types";
 import { formatActivityMessage } from "./ActivityDrawer";
+import ConfirmDialog from "./ConfirmDialog";
 import { UserAvatar } from "./Navbar";
 
 interface IssueModalProps {
@@ -41,6 +42,8 @@ export default function IssueModal({
   const [issue, setIssue] = useState<Issue | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Editable fields
@@ -162,12 +165,17 @@ export default function IssueModal({
   };
 
   const handleDeleteIssue = async () => {
+    setDeleting(true);
     try {
       await apiFetch(`/issue/${issueId}`, { method: "DELETE" });
+      setConfirmDeleteOpen(false);
       onChanged();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete issue");
+      setConfirmDeleteOpen(false);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -252,7 +260,7 @@ export default function IssueModal({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleDeleteIssue()}
+              onClick={() => setConfirmDeleteOpen(true)}
               className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -554,6 +562,16 @@ export default function IssueModal({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="Delete issue?"
+        description={`"${issue?.title || "This issue"}" and all of its comments will be permanently deleted.`}
+        confirmLabel="Delete Issue"
+        busy={deleting}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => void handleDeleteIssue()}
+      />
     </div>
   );
 }
