@@ -24,11 +24,13 @@ export interface AuthenticatedSocket extends WebSocket {
   user: PresenceUser;
   joinedBoards: Set<string>;
   isAlive: boolean;
+  tokenExpiresAt?: number;
 }
 
 // Server-authoritative events emitted ONLY by apps/backend after Postgres commits
 export type BoardMutationEventType =
   | "board:updated"
+  | "board:deleted"
   | "section:created"
   | "section:updated"
   | "section:reordered"

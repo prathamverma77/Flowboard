@@ -1,7 +1,11 @@
 import { Router } from "express";
 import { prisma } from "db";
 import { logActivity } from "../lib/activity";
-import { computeFractionalPosition, getNextAppendPosition } from "../lib/ordering";
+import {
+  computeFractionalPosition,
+  getNextAppendPosition,
+  needsPositionRebalance,
+} from "../lib/ordering";
 import { authMiddleware, type AuthRequest } from "../middleware/auth";
 import {
     getAuthUserId,
@@ -157,7 +161,38 @@ router.put("/section/reorder", async (req: AuthRequest, res) => {
       throw new AppError(400, "Neighbor sections must belong to the same board");
     }
 
-    newPosition = computeFractionalPosition(prevSec?.position, nextSec?.position);
+    if (needsPositionRebalance(prevSec?.position, nextSec?.position)) {
+      const boardSections = await prisma.section.findMany({
+        where: { boardId: section.boardId, id: { not: sectionId } },
+        orderBy: { position: "asc" },
+        select: { id: true },
+      });
+
+      const rebalanced = boardSections.map((item, idx) => ({
+        id: item.id,
+        position: (idx + 1) * 1000,
+      }));
+
+      await prisma.$transaction(
+        rebalanced.map((item) =>
+          prisma.section.update({
+            where: { id: item.id },
+            data: { position: item.position },
+          })
+        )
+      );
+
+      const posMap = new Map(rebalanced.map((item) => [item.id, item.position]));
+      newPosition = computeFractionalPosition(
+        prevSectionId ? (posMap.get(prevSectionId) ?? prevSec?.position) : null,
+        nextSectionId ? (posMap.get(nextSectionId) ?? nextSec?.position) : null
+      );
+    } else {
+      newPosition = computeFractionalPosition(
+        prevSec?.position,
+        nextSec?.position
+      );
+    }
   }
 
   const updated = await prisma.section.update({

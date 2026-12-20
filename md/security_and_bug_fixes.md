@@ -20,13 +20,13 @@ This document tracks **Frontend, Backend, and WebSocket bugs / production-readin
 | 8 | Frontend | **Medium** | No global React `ErrorBoundary` fallback | `main.tsx`, `ErrorBoundary.tsx` | Fixed |
 | 9 | Frontend | **Low** | Missing favicon (`404`) + no Spam folder hint on OTP/Invite notices | `index.html`, `public/favicon.svg`, `AuthPage.tsx`, `OrganizationPage.tsx` | Fixed |
 | 10 | Frontend | **Low** | Missing `lint` script in frontend package config | `apps/frontend/package.json` | Open |
-| 11 | Backend / WS | **High** | Long-lived WS sockets ignore 15m JWT expiry, logout & password reset | `apps/websockets/src/auth.ts`, `apps/websockets/index.ts` | Open |
-| 12 | Backend | **High** | `POST /accept` invitation acceptance is not atomic (`PENDING` race) | `apps/backend/src/routes/organization.ts` | Open |
-| 13 | Backend | **Medium** | Concurrent `/refresh` on an expired token throws `P2025` (`404`) instead of `401` | `apps/backend/src/routes/auth.ts` | Open |
-| 14 | Backend | **Medium** | `PUT /section/reorder` lacks float-saturation rebalance + `.finite()` guard | `apps/backend/src/routes/section.ts`, `apps/backend/src/schemas/index.ts` | Open |
-| 15 | Backend | **Low** | `GET /comments` and `PUT /comment` omit `avatarUrl` on comment author | `apps/backend/src/routes/comments.ts` | Open |
-| 16 | Backend / WS | **Low** | Removed org members keep issue `assigneeId` + no `board:deleted` WS push | `apps/backend/src/routes/organization.ts`, `apps/backend/src/routes/board.ts` | Open |
-| 17 | Backend / WS | **Low** | Abandoned expired `OtpCode` rows accumulate + WS `?token=` logged in URLs | `apps/backend/src/lib/otp.ts`, `apps/websockets/src/auth.ts` | Open |
+| 11 | Backend / WS | **High** | Long-lived WS sockets ignore 15m JWT expiry, logout & password reset | `apps/websockets/src/auth.ts`, `apps/websockets/index.ts` | Fixed |
+| 12 | Backend | **High** | `POST /accept` invitation acceptance is not atomic (`PENDING` race) | `apps/backend/src/routes/organization.ts` | Fixed |
+| 13 | Backend | **Medium** | Concurrent `/refresh` on an expired token throws `P2025` (`404`) instead of `401` | `apps/backend/src/routes/auth.ts` | Fixed |
+| 14 | Backend | **Medium** | `PUT /section/reorder` lacks float-saturation rebalance + `.finite()` guard | `apps/backend/src/routes/section.ts`, `apps/backend/src/schemas/index.ts` | Fixed |
+| 15 | Backend | **Low** | `GET /comments` and `PUT /comment` omit `avatarUrl` on comment author | `apps/backend/src/routes/comments.ts` | Fixed |
+| 16 | Backend / WS | **Low** | Removed org members keep issue `assigneeId` + no `board:deleted` WS push | `apps/backend/src/routes/organization.ts`, `apps/backend/src/routes/board.ts` | Fixed |
+| 17 | Backend / WS | **Low** | Abandoned expired `OtpCode` rows accumulate + WS `?token=` logged in URLs | `apps/backend/src/lib/otp.ts`, `apps/websockets/src/auth.ts` | Partial (OTP pruned; WS ticket optional) |
 
 ---
 

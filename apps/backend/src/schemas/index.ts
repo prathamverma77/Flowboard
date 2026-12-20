@@ -80,7 +80,7 @@ export const reorderSectionSchema = z.object({
   sectionId: z.string().min(1, "sectionId is required"),
   prevSectionId: z.string().min(1).nullable().optional(),
   nextSectionId: z.string().min(1).nullable().optional(),
-  position: z.number().optional(),
+  position: z.number().finite().optional(),
 });
 
 export const sectionIdBodySchema = z.object({
@@ -123,7 +123,7 @@ export const moveIssueSchema = z.object({
   toSectionId: z.string().min(1, "toSectionId is required"),
   prevIssueId: z.string().min(1).nullable().optional(),
   nextIssueId: z.string().min(1).nullable().optional(),
-  position: z.number().optional(),
+  position: z.number().finite().optional(),
 });
 
 // Comments

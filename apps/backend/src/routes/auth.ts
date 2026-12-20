@@ -309,7 +309,7 @@ router.post("/refresh", async(req,res) => {
 
     if(!stored || stored.expiresAt < new Date() || stored.userId !== decoded.userId) {
         if(stored) {
-            await prisma.refreshToken.delete({
+            await prisma.refreshToken.deleteMany({
                 where: {id: stored.id}
             });
         }

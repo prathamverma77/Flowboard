@@ -9,7 +9,9 @@ import type { PresenceUser } from "./types";
 //MUST BE MATCHING JWT_SECRET 
 // const JWT_SECRET = process.env.JWT_SECRET || "flowboard_jwt_secret_dev_123"; 
 
-export function verifyWsToken(req: IncomingMessage): string | null{
+export function verifyWsTokenDetails(
+    req: IncomingMessage
+): { userId: string; tokenExpiresAt?: number } | null {
     try {
         const requestUrl = req.url || "/";
         const url = new URL(requestUrl, "http://localhost");
@@ -19,11 +21,26 @@ export function verifyWsToken(req: IncomingMessage): string | null{
             return null;
         }
 
-        const decoded = jwt.verify(token, env.JWT_SECRET) as {userId?: string};
-        return typeof decoded.userId === "string" ? decoded.userId : null;
+        const decoded = jwt.verify(token, env.JWT_SECRET) as {
+            userId?: unknown;
+            exp?: unknown;
+        };
+        if (typeof decoded.userId !== "string" || !decoded.userId) {
+            return null;
+        }
+
+        return {
+            userId: decoded.userId,
+            tokenExpiresAt:
+                typeof decoded.exp === "number" ? decoded.exp * 1000 : undefined,
+        };
     } catch {
         return null;
     }
+}
+
+export function verifyWsToken(req: IncomingMessage): string | null {
+    return verifyWsTokenDetails(req)?.userId ?? null;
 }
 
 
@@ -32,15 +49,15 @@ export function verifyWsToken(req: IncomingMessage): string | null{
 
 export async function authenticateWsConnection(
     req: IncomingMessage
-): Promise<PresenceUser | null> {
-    const userId = verifyWsToken(req);
-    if(!userId) {
+): Promise<{ user: PresenceUser; tokenExpiresAt?: number } | null> {
+    const verified = verifyWsTokenDetails(req);
+    if(!verified) {
         return null;
     }
 
     try {
         const user = await prisma.user.findUnique({
-            where: {id: userId},
+            where: {id: verified.userId},
             select: {
                 id: true,
                 email: true,
@@ -48,7 +65,10 @@ export async function authenticateWsConnection(
                 avatarUrl: true,
             },
         });
-        return user;
+        if (!user) {
+            return null;
+        }
+        return { user, tokenExpiresAt: verified.tokenExpiresAt };
     } catch(err) {
         console.error("WS user lookup failed:", err);
         return null;

@@ -191,6 +191,14 @@ router.delete("/board", async (req: AuthRequest, res) => {
 
     await prisma.board.delete({ where: { id: boardId } });
     void invalidateOrgBoardsCache(board.orgId);
+
+    void emitBoardEvent({
+        boardId,
+        actorUserId: userId,
+        type: "board:deleted",
+        data: { boardId },
+    });
+
     return res.status(200).json({
         message: "Board deleted successfully",
     });

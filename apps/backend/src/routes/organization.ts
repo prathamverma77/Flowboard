@@ -289,10 +289,14 @@ router.post("/accept", async (req: AuthRequest, res) => {
   }
 
   const membership = await prisma.$transaction(async (tx) => {
-    await tx.invitation.update({
-      where: { id: invitation.id },
+    const claimed = await tx.invitation.updateMany({
+      where: { id: invitation.id, status: "PENDING" },
       data: { status: "ACCEPTED" },
     });
+
+    if (claimed.count === 0) {
+      throw new AppError(400, "Invitation has already been used");
+    }
 
     return tx.membership.upsert({
       where: { userId_orgId: { userId, orgId: invitation.orgId } },
@@ -460,18 +464,31 @@ router.delete("/membership", async (req: AuthRequest, res) => {
     throw new AppError(403, "Only the organization owner can remove an admin");
   }
 
-  await prisma.membership.delete({
-    where: { userId_orgId: { userId: targetUserId, orgId } },
-  });
-
-  void invalidateMembershipCache(targetUserId, orgId);
   const orgBoards = await prisma.board.findMany({
     where: { orgId },
     select: { id: true },
   });
+  const boardIds = orgBoards.map((b) => b.id);
+
+  await prisma.$transaction([
+    prisma.membership.delete({
+      where: { userId_orgId: { userId: targetUserId, orgId } },
+    }),
+    ...(boardIds.length > 0
+      ? [
+          prisma.issue.updateMany({
+            where: { boardId: { in: boardIds }, assigneeId: targetUserId },
+            data: { assigneeId: null },
+          }),
+        ]
+      : []),
+  ]);
+
+  void invalidateMembershipCache(targetUserId, orgId);
+  void invalidateOrgBoardsCache(orgId);
   void emitForceLeaveOrg({
     userId: targetUserId,
-    boardIds: orgBoards.map((b) => b.id),
+    boardIds,
   });
 
   return res.status(200).json({

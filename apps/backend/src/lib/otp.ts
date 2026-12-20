@@ -16,8 +16,12 @@ export async function createAndSendOtp (
     const codeHash = hashToken(code);
     const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
-    //replace any older unused OTP for this email + purpose
-    await prisma.otpCode.deleteMany({where: {email, purpose}});
+    // Replace any older unused OTP for this email + purpose and prune expired OTPs
+    await prisma.otpCode.deleteMany({
+        where: {
+            OR: [{ email, purpose }, { expiresAt: { lt: new Date() } }],
+        },
+    });
 
     await prisma.otpCode.create({
         data: {email, codeHash, purpose, expiresAt},

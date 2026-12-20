@@ -5,6 +5,7 @@ const WS_PUBSUB_CHANNEL = "flowboard:ws";
 
 export type BoardRealtimeEventType =
   | "board:updated"
+  | "board:deleted"
   | "section:created"
   | "section:updated"
   | "section:reordered"

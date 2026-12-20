@@ -28,13 +28,15 @@ const wss = new WebSocketServer({ noServer: true });
 
 function setupAuthenticatedSocket(
   socket: AuthenticatedSocket,
-  user: PresenceUser
+  user: PresenceUser,
+  tokenExpiresAt?: number
 ): void {
   socket.connectionId = crypto.randomUUID();
   socket.userId = user.id;
   socket.user = user;
   socket.joinedBoards = new Set<string>();
   socket.isAlive = true;
+  socket.tokenExpiresAt = tokenExpiresAt;
 
   roomManager.registerUserSocket(socket);
 
@@ -82,15 +84,19 @@ function setupAuthenticatedSocket(
 
 httpServer.on("upgrade", (req, rawTcpSocket, head) => {
   void authenticateWsConnection(req)
-    .then((user) => {
-      if (!user) {
+    .then((authResult) => {
+      if (!authResult) {
         rawTcpSocket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         rawTcpSocket.destroy();
         return;
       }
 
       wss.handleUpgrade(req, rawTcpSocket, head, (ws) => {
-        setupAuthenticatedSocket(ws as AuthenticatedSocket, user);
+        setupAuthenticatedSocket(
+          ws as AuthenticatedSocket,
+          authResult.user,
+          authResult.tokenExpiresAt
+        );
       });
     })
     .catch((err) => {
@@ -102,8 +108,14 @@ httpServer.on("upgrade", (req, rawTcpSocket, head) => {
 
 // heart beat interval every 30s to clean up dropped / zombie connections
 const heartbeatInterval = setInterval(() => {
+  const now = Date.now();
   for (const client of wss.clients) {
     const socket = client as AuthenticatedSocket;
+
+    if (socket.tokenExpiresAt && now >= socket.tokenExpiresAt) {
+      socket.close(4001, "Session expired");
+      continue;
+    }
 
     if (!socket.isAlive) {
       socket.terminate();

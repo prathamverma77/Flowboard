@@ -6,6 +6,7 @@ import type { BoardMutationEventType, NotificationPayload } from "./types";
 
 const ALLOWED_BOARD_EVENTS = new Set<BoardMutationEventType>([
   "board:updated",
+  "board:deleted",
   "section:created",
   "section:updated",
   "section:reordered",

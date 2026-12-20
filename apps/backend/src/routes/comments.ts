@@ -21,6 +21,13 @@ import { invalidateOrgBoardsCache } from "../lib/cache";
 const router = Router();
 router.use(authMiddleware);
 
+const commentUserSelect = {
+    id: true,
+    email: true,
+    name: true,
+    avatarUrl: true,
+};
+
 async function deleteCommentHandler(userId: string, commentId: unknown, res: Response) {
     if (typeof commentId !== "string" || !commentId) {
         throw new AppError(400, "Valid commentId is required");
@@ -59,7 +66,7 @@ router.get("/comments", async (req: AuthRequest, res) => {
     const comments = await prisma.comment.findMany({
         where: { issueId },
         include: {
-            user: { select: { id: true, email: true, name: true } },
+            user: { select: commentUserSelect },
         },
         orderBy: { createdAt: "asc" },
     });
@@ -77,7 +84,7 @@ router.post("/comment", async (req: AuthRequest, res) => {
   const comment = await prisma.comment.create({
     data: { issueId, userId, content },
     include: {
-      user: { select: { id: true, email: true, name: true, avatarUrl: true } },
+      user: { select: commentUserSelect },
     },
   });
 
@@ -131,7 +138,7 @@ router.put("/comment", async (req: AuthRequest, res) => {
         where: { id: commentId },
         data: { content },
         include: {
-            user: { select: { id: true, email: true, name: true } },
+            user: { select: commentUserSelect },
         },
     });
 
