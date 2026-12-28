@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Calendar,
@@ -54,6 +54,7 @@ const BOARD_RELOAD_EVENTS = new Set<string>([
 
 export default function BoardPage() {
   const { orgId, boardId } = useParams<{ orgId: string; boardId: string }>();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const {
     wsStatus,
@@ -193,6 +194,18 @@ export default function BoardPage() {
         return;
       }
 
+      if (msg.type === "board:deleted" && msg.boardId === boardId) {
+        setSelectedIssueId(null);
+        setActivityOpen(false);
+        if (orgId) {
+          navigate(`/orgs/${orgId}/boards`, { replace: true });
+        } else {
+          setBoard(null);
+          setError("This board was deleted.");
+        }
+        return;
+      }
+
       if (
         BOARD_RELOAD_EVENTS.has(msg.type) &&
         "boardId" in msg &&
@@ -206,7 +219,7 @@ export default function BoardPage() {
       unsubscribe();
       leaveBoard(boardId);
     };
-  }, [boardId, joinBoard, leaveBoard, loadBoard, subscribe]);
+  }, [boardId, joinBoard, leaveBoard, loadBoard, navigate, orgId, subscribe]);
 
   const handleAddSection = async (e: FormEvent) => {
     e.preventDefault();
