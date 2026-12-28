@@ -153,6 +153,7 @@ export interface AppNotification {
 
 export type BoardMutationEventType =
   | "board:updated"
+  | "board:deleted"
   | "section:created"
   | "section:updated"
   | "section:reordered"
